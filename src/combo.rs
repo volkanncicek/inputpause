@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fmt;
 use std::str::FromStr;
 
@@ -29,6 +30,17 @@ const NAMED_KEYS: [(&str, u16); 5] = [("Backspace", 0x08), ("Tab", 0x09), ("Ente
 impl Default for Combo {
     fn default() -> Self {
         Self { modifiers: Modifiers { ctrl: true, shift: true, ..Modifiers::default() }, key: b'U'.into() }
+    }
+}
+
+impl Combo {
+    /// True when the combo's keys are down and no other key is. Low-level hooks report the left and right modifier keys under their own codes, and either one counts.
+    pub fn held_alone(&self, held: &HashSet<u16>) -> bool {
+        let Modifiers { ctrl, shift, alt, win } = self.modifiers;
+        let modifiers = [(ctrl, [0xA2, 0xA3]), (shift, [0xA0, 0xA1]), (alt, [0xA4, 0xA5]), (win, [0x5B, 0x5C])];
+        let modifiers_match = modifiers.iter().all(|(wanted, codes)| *wanted == codes.iter().any(|code| held.contains(code)));
+        let mut other_keys = held.iter().filter(|key| !modifiers.iter().any(|(_, codes)| codes.contains(key)));
+        modifiers_match && other_keys.next() == Some(&self.key) && other_keys.next().is_none()
     }
 }
 

@@ -80,24 +80,14 @@ Findings are in the spec under "Spike findings"; the code was throwaway and is d
 
 - [x] **Step 3: Commit `src/session.rs src/main.rs` as "Add the lock session state machine".**
 
-### Task 4: Unlock detectors and key tracking
+### Task 4: Unlock detectors and key tracking (done)
 
-**Files:**
-- Create: `src/unlock.rs`, `src/keys.rs`
+**Files:** `src/unlock.rs`, `src/keys.rs`, `src/combo.rs`
 
 **Interfaces:**
-- Consumes: `Combo` (Task 2).
-- Produces in `combo.rs`: `fn Combo::held_alone(&self, held: &HashSet<u16>) -> bool`, true when every key of the combo is down and nothing else is; the left and right code of a modifier both satisfy it.
-- Produces in `unlock.rs`: `struct RingHold` with `fn pointer(&mut self, ev: PointerEvent, now: Instant)` and `fn complete(&self, now: Instant) -> bool` (3 s); `enum PointerEvent { Down { inside: bool, synthesized: bool }, Up, Move { inside: bool } }`. `struct ComboHold` with `fn new(combo: Combo) -> Self`, `fn key(&mut self, held: &HashSet<u16>, now: Instant)` and `fn complete(&self, now: Instant) -> bool` (2 s).
-- Produces in `keys.rs`: `struct KeyTracker` with `fn new(already_held: HashSet<u16>) -> Self` (starts swallowing at once), `fn down(&mut self, vk: u16) -> Verdict`, `fn up(&mut self, vk: u16) -> Verdict`, `fn held(&self) -> &HashSet<u16>`, `fn stop_swallowing(&mut self)`, `fn all_swallowed_released(&self) -> bool`; `enum Verdict { Swallow, Pass }`. While swallowing, every key-down is swallowed; a key that was not already held is remembered, and a key-up is swallowed only for remembered keys. An already-held key auto-repeats, so its repeats must not make it remembered: its key-up has to reach the other apps, which saw its key-down. After `stop_swallowing`, remembered keys' key-ups are still swallowed until released.
-
-- [ ] **Step 1: Failing tests in `unlock.rs`:** `ring_hold_3s_completes`, `ring_released_early_resets`, `ring_leaving_cancels`, `ring_down_outside_never_starts`, `ring_synthesized_touch_ignored`, `combo_hold_2s_completes`, `combo_with_extra_key_never_completes` (combo + `0x41` held), `combo_partial_never_completes`, `combo_release_resets_timer`, `combo_left_or_right_modifier_counts` (`0xA2` left Ctrl and `0xA3` right Ctrl both satisfy ctrl).
-
-- [ ] **Step 2: Failing tests in `keys.rs`:** `swallowed_down_swallows_its_up`, `key_held_before_lock_passes_its_up`, `repeat_of_held_key_is_swallowed_but_its_up_passes`, `after_stop_remembered_ups_still_swallowed`, `after_stop_new_keys_pass`, `all_swallowed_released_tracks_state`, `held_reflects_physical_state`.
-
-- [ ] **Step 3: Run `cargo test unlock keys` → FAIL; implement; run → PASS.**
-
-- [ ] **Step 4: Commit `src/unlock.rs src/keys.rs src/main.rs` as "Add hold-to-unlock detectors and key tracking".**
+- Produces in `combo.rs`: `fn Combo::held_alone(&self, held: &HashSet<u16>) -> bool`.
+- Produces in `unlock.rs`: `struct RingHold` (`Default`) with `fn pointer(&mut self, event: PointerEvent, now: Instant)`, `fn progress(&self, now: Instant) -> f32` and `fn complete(&self, now: Instant) -> bool`; `enum PointerEvent { Down { inside: bool, synthesized: bool }, Move { inside: bool }, Up }`; `struct ComboHold` with `fn new(combo: Combo) -> Self`, `fn keys(&mut self, held: &HashSet<u16>, now: Instant)` and `fn complete(&self, now: Instant) -> bool`.
+- Produces in `keys.rs`: `struct KeyTracker` with `fn new(already_held: HashSet<u16>) -> Self` (starts swallowing at once), `down(vk) -> Verdict`, `up(vk) -> Verdict`, `held()`, `stop_swallowing()`, `all_swallowed_released()` and `forget_keys()`; `enum Verdict { Swallow, Pass }`.
 
 ### Task 5: Lock process and low-level hooks
 
@@ -111,11 +101,13 @@ Findings are in the spec under "Spike findings"; the code was throwaway and is d
 - Produces in `gestures.rs`: `struct GestureBlock` with `fn start() -> Option<GestureBlock>` (`None` when `TouchpadGesturesController::IsSupported()` is false or registration fails; the lock then runs without it) and `Drop` that disables the controller. It declares all six `TouchpadGlobalGestureKinds` and handles no events. Create it on the lock's message-loop thread, which the controller requires, after the overlay is in the foreground, because Windows ignores controllers of background processes.
 - Produces in `lock.rs`: `fn run(args: LockArgs) -> windows::core::Result<()>`, the whole life of the lock process: collect held keys with `GetAsyncKeyState`, install the hooks, then loop on this thread's messages with a 50 ms timer, draining `InputEvent`s into `RingHold` and `ComboHold` and calling `Session::tick`, until `Phase::Done`. The clock decides when the lock ends, never the arrival of a `WM_TIMER`, because other code on the thread can post one.
 
+Key-ups on the Ctrl+Alt+Del screen never reach the hook, so `KeyTracker::forget_keys` runs when the desktop switches back (`SetWinEventHook` with `EVENT_SYSTEM_DESKTOPSWITCH`). `GetAsyncKeyState` collects the already-held keys by their left and right modifier codes, never the generic `VK_SHIFT`, `VK_CONTROL` and `VK_MENU`, which the hook does not report.
+
 Both hooks are installed on a dedicated thread that only runs a `GetMessageW` loop. The callbacks do no I/O: they update the tracker, send an `InputEvent` and return, because a late answer makes Windows pass the event on and eventually drop the hook. Mouse buttons and wheel are swallowed everywhere, the ring included (the ring works from the events the hook reports); moves pass. Synthesised = `dwExtraInfo & 0xFFFFFF00 == 0xFF515700`.
 
 - [ ] **Step 1: Implement (the logic it calls is tested in Tasks 3 and 4).**
 
-- [ ] **Step 2: On the owner's go, run `inputpause --lock 10` and check with them:** typing, Win, Alt+Tab, media keys and clicks do nothing, the cursor moves, three- and four-finger touchpad swipes and taps do nothing (this is the first real test of `gestures.rs`; it needs a foreground window, so Task 5 shows one plain black overlay window until Task 6 replaces it), Ctrl+Alt+Del works, holding Ctrl+Shift+U for 2 seconds ends it early, everything returns after 10 seconds, and no modifier is stuck afterwards, including one held while the lock started.
+- [ ] **Step 2: On the owner's go, run `inputpause --lock 10` and check with them:** typing, Win, Alt+Tab, media keys and clicks do nothing, the cursor moves, three- and four-finger touchpad swipes and taps do nothing (this is the first real test of `gestures.rs`; it needs a foreground window, so Task 5 shows one plain black overlay window until Task 6 replaces it), Ctrl+Alt+Del works, holding Ctrl+Shift+U for 2 seconds ends it early, everything returns after 10 seconds, the combo still works after opening and cancelling the Ctrl+Alt+Del screen, and no modifier is stuck afterwards, including one held while the lock started.
 
 - [ ] **Step 3: Commit `src/platform src/main.rs Cargo.toml Cargo.lock` as "Add the lock process with keyboard and mouse hooks".**
 

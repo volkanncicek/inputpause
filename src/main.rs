@@ -6,7 +6,11 @@ mod combo;
 mod config;
 mod i18n;
 #[allow(dead_code)]
+mod keys;
+#[allow(dead_code)]
 mod session;
+#[allow(dead_code)]
+mod unlock;
 
 use cli::Mode;
 use eframe::egui;
