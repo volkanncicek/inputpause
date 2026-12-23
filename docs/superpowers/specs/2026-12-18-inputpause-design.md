@@ -73,7 +73,7 @@ Input comes back on any of these, independently:
 3. **Hold the key combo.** The configured combo (default Ctrl+Shift+U, changeable in Settings, must contain at least one modifier and one non-modifier) held for 2 seconds while no other key is down. A cloth pressing several keys at once cannot complete this.
 4. **Lock process exit.** The lock runs in its own process, and low-level hooks belong to the process that installed them: if it crashes or is killed, Windows removes them and the overlay windows disappear with it.
 5. **Watchdog.** The main app starts the lock process and waits for it. If the lock process is still alive a few seconds after its deadline, the main app terminates it, which triggers path 4. This covers a hung lock whose topmost overlay would otherwise keep covering the screen. The lock process also carries its own last resort for when the main app is gone: a second thread that ends the process 10 seconds after the deadline, whatever the main thread is doing.
-6. **Ctrl+Alt+Del** is never seen by hooks and always works; Task Manager can end the process.
+6. **Ctrl+Alt+Del** ends the lock. Windows always opens its screen, whatever the hooks do, and it is the keys people try when a machine seems stuck. Win+L and UAC prompts do not end the lock.
 
 On unlock, keys that are physically still held must not end up "stuck" in other apps: the hook keeps swallowing key-ups for keys whose key-downs it swallowed until they are released (or 5 seconds pass), then removes itself. Keys already down when the lock starts are the mirror case: their auto-repeats are swallowed, but their key-ups pass.
 

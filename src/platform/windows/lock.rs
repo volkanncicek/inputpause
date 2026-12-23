@@ -50,6 +50,7 @@ pub fn run(args: LockArgs) -> Result<()> {
             match event {
                 InputEvent::Keys { held } => combo.keys(&held, now),
                 InputEvent::Pointer(event) => ring.pointer(event, now),
+                InputEvent::CtrlAltDel => session.unlock(now),
             }
         }
         if ring.complete(now) || combo.complete(now) {

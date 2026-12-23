@@ -22,6 +22,7 @@ const SIDELESS_MODIFIERS: [u16; 3] = [0x10, 0x11, 0x12];
 pub enum InputEvent {
     Keys { held: HashSet<u16> },
     Pointer(PointerEvent),
+    CtrlAltDel,
 }
 
 struct State {
@@ -167,9 +168,13 @@ unsafe extern "system" fn on_mouse(code: i32, wparam: WPARAM, lparam: LPARAM) ->
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
-/// Runs when the Ctrl+Alt+Del or a UAC screen comes or goes. Key-ups on those screens never reach the hook.
+/// Runs when the Ctrl+Alt+Del, lock or UAC screen comes or goes. Key-ups on those screens never reach the hook.
 unsafe extern "system" fn on_desktop_switch(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
     with_state(|state| {
+        // Windows does not say which screen it is, but only Ctrl+Alt+Del opens one with these two keys down.
+        if state.keys.ctrl_and_alt_held() {
+            let _ = state.sink.send(InputEvent::CtrlAltDel);
+        }
         state.keys.forget_keys();
         state.buttons.forget_keys();
         let _ = state.sink.send(InputEvent::Keys { held: HashSet::new() });

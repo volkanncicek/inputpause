@@ -25,6 +25,11 @@ impl KeyTracker {
         &self.held
     }
 
+    pub fn ctrl_and_alt_held(&self) -> bool {
+        let either = |codes: [u16; 2]| codes.iter().any(|code| self.held.contains(code));
+        either([0xA2, 0xA3]) && either([0xA4, 0xA5])
+    }
+
     pub fn stop_swallowing(&mut self) {
         self.swallowing = false;
     }
@@ -122,6 +127,14 @@ mod tests {
         assert_eq!(keys.held(), &HashSet::from([CTRL, A]));
         keys.up(CTRL);
         assert_eq!(keys.held(), &HashSet::from([A]));
+    }
+
+    #[test]
+    fn ctrl_and_alt_held_needs_both_on_either_side() {
+        assert!(tracker(&[CTRL, 0xA4]).ctrl_and_alt_held());
+        assert!(tracker(&[0xA3, 0xA5, A]).ctrl_and_alt_held());
+        assert!(!tracker(&[CTRL, 0xA3]).ctrl_and_alt_held());
+        assert!(!tracker(&[0x5B, 0x4C]).ctrl_and_alt_held());
     }
 
     #[test]
