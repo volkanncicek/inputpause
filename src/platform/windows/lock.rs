@@ -2,16 +2,15 @@ use std::sync::mpsc::channel;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, SetThreadExecutionState};
 use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
-use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{Error, Result, w};
+use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, MSG, SetTimer};
+use windows::core::{Error, Result};
 
 use super::gestures::GestureBlock;
 use super::hooks::{Hooks, InputEvent};
+use super::overlay::Overlays;
 use crate::cli::LockArgs;
 use crate::session::{Phase, Session};
 use crate::unlock::{ComboHold, RingHold};
@@ -24,9 +23,12 @@ pub fn run(args: LockArgs) -> Result<()> {
     let duration = Duration::from_secs(args.seconds);
     end_process_after(duration + Duration::from_secs(10));
     let mut session = Session::start(duration, Instant::now());
-    let overlay = show_overlay()?;
+    let mut overlays = Some(Overlays::show(duration, args.combo, args.language)?);
+    // SAFETY: takes no pointers. It holds until this thread, and with it the process, ends.
+    unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED) };
     let (sink, events) = channel();
     let hooks = Hooks::install(sink)?;
+    hooks.set_ring_rects(overlays.iter().flat_map(Overlays::ring_rects).collect());
     // SAFETY: takes no pointers; there is no callback.
     if unsafe { SetTimer(None, 0, 50, None) } == 0 {
         return Err(Error::from_thread());
@@ -37,6 +39,10 @@ pub fn run(args: LockArgs) -> Result<()> {
     let mut ring = RingHold::default();
     let mut combo = ComboHold::new(args.combo);
     let mut released = false;
+
+    if cfg!(debug_assertions) && std::env::var_os("INPUTPAUSE_DEBUG_HANG").is_some() {
+        thread::sleep(Duration::MAX);
+    }
 
     let mut message = MSG::default();
     // SAFETY: `message` outlives each call. The result is -1 on error, which must end the lock as well.
@@ -61,9 +67,13 @@ pub fn run(args: LockArgs) -> Result<()> {
         if !released && !matches!(session.phase(), Phase::Locked { .. }) {
             released = true;
             hooks.release();
-            // SAFETY: the window belongs to this thread.
-            unsafe { DestroyWindow(overlay)? };
+            overlays = None;
             gestures = None;
+        }
+        if let Some(overlays) = &mut overlays
+            && overlays.update(session.remaining(now), ring.progress(now))?
+        {
+            hooks.set_ring_rects(overlays.ring_rects());
         }
         if session.phase() == Phase::Done {
             let unreleased = hooks.unreleased();
@@ -84,37 +94,4 @@ fn end_process_after(limit: Duration) {
         // SAFETY: ends only this process. Unlike std::process::exit it runs no cleanup code that could hang as well.
         let _ = unsafe { TerminateProcess(GetCurrentProcess(), 3) };
     });
-}
-
-fn show_overlay() -> Result<HWND> {
-    // SAFETY: the class name, the callback and the module all live as long as the program.
-    unsafe {
-        let module = GetModuleHandleW(None)?;
-        let class = WNDCLASSW {
-            lpfnWndProc: Some(on_overlay_message),
-            hInstance: module.into(),
-            lpszClassName: w!("InputPauseOverlay"),
-            hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
-            hCursor: LoadCursorW(None, IDC_ARROW)?,
-            ..Default::default()
-        };
-        RegisterClassW(&class);
-        let [left, top, width, height] = [SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN].map(|metric| GetSystemMetrics(metric));
-        let overlay = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, class.lpszClassName, w!("InputPause"), WS_POPUP | WS_VISIBLE, left, top, width, height, None, None, Some(module.into()), None)?;
-        if !SetForegroundWindow(overlay).as_bool() {
-            eprintln!("the overlay is not in the foreground");
-        }
-        Ok(overlay)
-    }
-}
-
-unsafe extern "system" fn on_overlay_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if message == WM_CLOSE {
-        // Another program may close the window, as taskkill does. That has to end the whole lock, or input would stay blocked with nothing on the screen.
-        // SAFETY: takes no pointers.
-        unsafe { PostQuitMessage(0) };
-        return LRESULT(0);
-    }
-    // SAFETY: passes on exactly what Windows handed in.
-    unsafe { DefWindowProcW(window, message, wparam, lparam) }
 }

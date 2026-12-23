@@ -6,6 +6,8 @@ mod combo;
 mod config;
 mod i18n;
 mod keys;
+#[allow(dead_code)]
+mod lock_client;
 mod platform;
 mod session;
 mod unlock;

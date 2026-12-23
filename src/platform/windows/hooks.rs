@@ -62,6 +62,11 @@ impl Hooks {
         Ok(Self { thread_id, thread: Some(thread) })
     }
 
+    /// Where holding the left button counts as holding the unlock ring, in screen coordinates.
+    pub fn set_ring_rects(&self, rects: Vec<RECT>) {
+        with_state(|state| state.ring_rects = rects);
+    }
+
     /// Lets input through again, except the rest of any key or button press that began during the lock.
     pub fn release(&self) {
         with_state(|state| {
@@ -146,6 +151,9 @@ unsafe extern "system" fn on_keyboard(code: i32, wparam: WPARAM, lparam: LPARAM)
         let verdict = with_state(|state| {
             let verdict = if event.flags.contains(LLKHF_UP) { state.keys.up(key) } else { state.keys.down(key) };
             let _ = state.sink.send(InputEvent::Keys { held: state.keys.held().clone() });
+            if state.keys.ctrl_alt_del_held() {
+                let _ = state.sink.send(InputEvent::CtrlAltDel);
+            }
             verdict
         });
         if verdict == Some(Verdict::Swallow) {
@@ -171,10 +179,6 @@ unsafe extern "system" fn on_mouse(code: i32, wparam: WPARAM, lparam: LPARAM) ->
 /// Runs when the Ctrl+Alt+Del, lock or UAC screen comes or goes. Key-ups on those screens never reach the hook.
 unsafe extern "system" fn on_desktop_switch(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
     with_state(|state| {
-        // Windows does not say which screen it is, but only Ctrl+Alt+Del opens one with these two keys down.
-        if state.keys.ctrl_and_alt_held() {
-            let _ = state.sink.send(InputEvent::CtrlAltDel);
-        }
         state.keys.forget_keys();
         state.buttons.forget_keys();
         let _ = state.sink.send(InputEvent::Keys { held: HashSet::new() });

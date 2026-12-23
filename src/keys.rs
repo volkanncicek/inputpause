@@ -25,9 +25,10 @@ impl KeyTracker {
         &self.held
     }
 
-    pub fn ctrl_and_alt_held(&self) -> bool {
-        let either = |codes: [u16; 2]| codes.iter().any(|code| self.held.contains(code));
-        either([0xA2, 0xA3]) && either([0xA4, 0xA5])
+    pub fn ctrl_alt_del_held(&self) -> bool {
+        let any = |codes: [u16; 2]| codes.iter().any(|code| self.held.contains(code));
+        let (ctrl, alt, del_or_numpad_del) = ([0xA2, 0xA3], [0xA4, 0xA5], [0x2E, 0x6E]);
+        any(ctrl) && any(alt) && any(del_or_numpad_del)
     }
 
     pub fn stop_swallowing(&mut self) {
@@ -130,11 +131,11 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_and_alt_held_needs_both_on_either_side() {
-        assert!(tracker(&[CTRL, 0xA4]).ctrl_and_alt_held());
-        assert!(tracker(&[0xA3, 0xA5, A]).ctrl_and_alt_held());
-        assert!(!tracker(&[CTRL, 0xA3]).ctrl_and_alt_held());
-        assert!(!tracker(&[0x5B, 0x4C]).ctrl_and_alt_held());
+    fn ctrl_alt_del_needs_all_three() {
+        assert!(tracker(&[CTRL, 0xA4, 0x2E]).ctrl_alt_del_held());
+        assert!(tracker(&[0xA3, 0xA5, 0x6E, A]).ctrl_alt_del_held());
+        assert!(!tracker(&[CTRL, 0xA4]).ctrl_alt_del_held());
+        assert!(!tracker(&[CTRL, 0xA3, 0x2E]).ctrl_alt_del_held());
     }
 
     #[test]
