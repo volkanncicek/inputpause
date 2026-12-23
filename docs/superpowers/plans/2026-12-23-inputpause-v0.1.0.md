@@ -111,7 +111,7 @@ Both hooks are installed on a dedicated thread that only runs a `GetMessageW` lo
 
 - [x] **Step 3: Commit `src/platform src/main.rs Cargo.toml Cargo.lock` as "Add the lock process with keyboard and mouse hooks".**
 
-- [ ] **Step 4: Independent review of this task's diff by a fresh subagent; fix what it confirms before Task 6.**
+- [x] **Step 4: Independent review of this task's diff by a fresh subagent; fix what it confirms before Task 6.** Still to check on a real screen: `taskkill /IM inputpause.exe` ends the whole lock, and a modifier held while the lock starts is not stuck afterwards.
 
 ### Task 6: Overlay windows and display-awake
 

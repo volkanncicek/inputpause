@@ -31,11 +31,7 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Mode, Strin
     }
 
     match seconds {
-        Some(seconds) => Ok(Mode::Lock(LockArgs {
-            seconds,
-            combo: combo.unwrap_or_default(),
-            language: language.unwrap_or(Language::English),
-        })),
+        Some(seconds) => Ok(Mode::Lock(LockArgs { seconds, combo: combo.unwrap_or_default(), language: language.unwrap_or(Language::English) })),
         None if combo.is_some() || language.is_some() => Err("--combo and --language only work with --lock".into()),
         None => Ok(Mode::App),
     }

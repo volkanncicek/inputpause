@@ -9,8 +9,13 @@ const COMBO_HOLD: Duration = Duration::from_secs(2);
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PointerEvent {
     /// `synthesized` marks a click Windows made out of a touch, which a cloth on a touch screen produces too.
-    Down { inside: bool, synthesized: bool },
-    Move { inside: bool },
+    Down {
+        inside: bool,
+        synthesized: bool,
+    },
+    Move {
+        inside: bool,
+    },
     Up,
 }
 

@@ -1,12 +1,14 @@
 use std::sync::mpsc::channel;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{Result, w};
+use windows::core::{Error, Result, w};
 
 use super::gestures::GestureBlock;
 use super::hooks::{Hooks, InputEvent};
@@ -19,19 +21,23 @@ pub fn run(args: LockArgs) -> Result<()> {
     // SAFETY: takes no pointers. Without it Windows scales our window sizes, and the hook's mouse positions no longer match them.
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)? };
 
+    let duration = Duration::from_secs(args.seconds);
+    end_process_after(duration + Duration::from_secs(10));
+    let mut session = Session::start(duration, Instant::now());
     let overlay = show_overlay()?;
     let (sink, events) = channel();
     let hooks = Hooks::install(sink)?;
+    // SAFETY: takes no pointers; there is no callback.
+    if unsafe { SetTimer(None, 0, 50, None) } == 0 {
+        return Err(Error::from_thread());
+    }
     // Gestures are extra protection: a lock without them is still worth having.
     let mut gestures = GestureBlock::start().inspect_err(|error| eprintln!("touchpad gestures stay on: {error}")).ok();
 
-    let mut session = Session::start(Duration::from_secs(args.seconds), Instant::now());
     let mut ring = RingHold::default();
     let mut combo = ComboHold::new(args.combo);
     let mut released = false;
 
-    // SAFETY: takes no pointers; there is no callback.
-    unsafe { SetTimer(None, 0, 50, None) };
     let mut message = MSG::default();
     // SAFETY: `message` outlives each call. The result is -1 on error, which must end the lock as well.
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
@@ -54,9 +60,9 @@ pub fn run(args: LockArgs) -> Result<()> {
         if !released && !matches!(session.phase(), Phase::Locked { .. }) {
             released = true;
             hooks.release();
-            gestures = None;
             // SAFETY: the window belongs to this thread.
             unsafe { DestroyWindow(overlay)? };
+            gestures = None;
         }
         if session.phase() == Phase::Done {
             let unreleased = hooks.unreleased();
@@ -68,6 +74,15 @@ pub fn run(args: LockArgs) -> Result<()> {
     }
     drop(gestures);
     Ok(())
+}
+
+/// The last resort for a lock whose main thread hangs: Windows removes the hooks and the overlay of a process that has ended.
+fn end_process_after(limit: Duration) {
+    thread::spawn(move || {
+        thread::sleep(limit);
+        // SAFETY: ends only this process. Unlike std::process::exit it runs no cleanup code that could hang as well.
+        let _ = unsafe { TerminateProcess(GetCurrentProcess(), 3) };
+    });
 }
 
 fn show_overlay() -> Result<HWND> {
@@ -93,6 +108,12 @@ fn show_overlay() -> Result<HWND> {
 }
 
 unsafe extern "system" fn on_overlay_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if message == WM_CLOSE {
+        // Another program may close the window, as taskkill does. That has to end the whole lock, or input would stay blocked with nothing on the screen.
+        // SAFETY: takes no pointers.
+        unsafe { PostQuitMessage(0) };
+        return LRESULT(0);
+    }
     // SAFETY: passes on exactly what Windows handed in.
     unsafe { DefWindowProcW(window, message, wparam, lparam) }
 }

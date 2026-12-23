@@ -23,6 +23,8 @@ pub enum ComboError {
     NoKey,
     TwoKeys,
     UnknownKey(String),
+    /// Windows locks the session on Win+L before any app sees it, so it could never unlock anything.
+    WinL,
 }
 
 const NAMED_KEYS: [(&str, u16); 5] = [("Backspace", 0x08), ("Tab", 0x09), ("Enter", 0x0D), ("Esc", 0x1B), ("Space", 0x20)];
@@ -63,7 +65,11 @@ impl FromStr for Combo {
         if modifiers == Modifiers::default() {
             return Err(ComboError::NoModifier);
         }
-        Ok(Self { modifiers, key: key.ok_or(ComboError::NoKey)? })
+        let key = key.ok_or(ComboError::NoKey)?;
+        if modifiers == (Modifiers { win: true, ..Modifiers::default() }) && key == u16::from(b'L') {
+            return Err(ComboError::WinL);
+        }
+        Ok(Self { modifiers, key })
     }
 }
 
@@ -85,6 +91,7 @@ impl fmt::Display for ComboError {
             Self::NoModifier => write!(f, "the combo needs Ctrl, Shift, Alt or Win"),
             Self::NoKey => write!(f, "the combo needs a key besides Ctrl, Shift, Alt and Win"),
             Self::TwoKeys => write!(f, "the combo takes only one key besides Ctrl, Shift, Alt and Win"),
+            Self::WinL => write!(f, "Windows keeps Win+L for itself"),
             Self::UnknownKey(name) => write!(f, "unknown key: {name}"),
         }
     }
@@ -135,6 +142,7 @@ mod tests {
         assert_eq!(error("ctrl+foo"), ComboError::UnknownKey("foo".into()));
         assert_eq!(error("ctrl+f13"), ComboError::UnknownKey("f13".into()));
         assert_eq!(error("ctrl+ü"), ComboError::UnknownKey("ü".into()));
+        assert_eq!(error("win+l"), ComboError::WinL);
         assert_eq!(error(""), ComboError::UnknownKey("".into()));
     }
 

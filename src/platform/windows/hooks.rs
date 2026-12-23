@@ -43,13 +43,13 @@ pub struct Hooks {
 
 impl Hooks {
     pub fn install(sink: Sender<InputEvent>) -> Result<Self> {
-        let (buttons, keys) = held_keys().into_iter().partition(|key| MOUSE_BUTTONS.contains(key));
-        *STATE.lock().unwrap() = Some(State { blocking: true, keys: KeyTracker::new(keys), buttons: KeyTracker::new(buttons), ring_rects: Vec::new(), sink });
-
         // The hooks get a thread that does nothing else: when a hook answers late, Windows lets the input through and in the end drops the hook.
         let (ready, installed) = channel();
         let thread = thread::spawn(move || {
             let hooks = InstalledHooks::new();
+            // Only now, so that no key-up falls between the snapshot and the hooks. Windows calls them from the message loop below, so they never run without a state.
+            let (buttons, keys) = held_keys().into_iter().partition(|key| MOUSE_BUTTONS.contains(key));
+            *STATE.lock().unwrap() = Some(State { blocking: true, keys: KeyTracker::new(keys), buttons: KeyTracker::new(buttons), ring_rects: Vec::new(), sink });
             // SAFETY: takes no pointers.
             let thread_id = unsafe { GetCurrentThreadId() };
             let _ = ready.send(hooks.as_ref().map(|_| thread_id).map_err(Clone::clone));

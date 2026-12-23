@@ -5,9 +5,13 @@ const RELEASE_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Phase {
-    Locked { deadline: Instant },
+    Locked {
+        deadline: Instant,
+    },
     /// Input is back, but key-ups of keys pressed during the lock are still swallowed so other apps never see half a key press.
-    Releasing { since: Instant },
+    Releasing {
+        since: Instant,
+    },
     Done,
 }
 

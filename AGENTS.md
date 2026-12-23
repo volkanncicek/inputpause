@@ -5,7 +5,7 @@ Coding agent guide for **InputPause**, a portable Windows app that pauses keyboa
 ## Commands
 
 - Run the main window: `cargo run`
-- Test: `cargo test`
+- Before a commit: `cargo test`, `cargo clippy --all-targets`, `cargo fmt`
 - Release build: `cargo build --release`, output `target/release/inputpause.exe`
 
 `--lock <seconds>` runs the lock itself: it blacks out the screen and blocks input. Never start it, or a lock from the main window, without telling the user what will happen and getting their go.
