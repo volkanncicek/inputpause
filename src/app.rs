@@ -168,7 +168,7 @@ impl App {
             }
             left += width + 8.0;
         }
-        if *recording && let Some(pressed) = pressed_combo(ui) {
+        if *recording && let Some(pressed) = ui.input(|input| pressed_combo(&input.events, input.modifiers)) {
             *recording = false;
             match pressed {
                 Some(Ok(combo)) => self.settings.combo = combo,
@@ -304,21 +304,16 @@ fn line(ui: &Ui, y: f32, text: &str, size: f32, color: Color32) {
 }
 
 /// What the user pressed as a new combo: nothing yet, `Some(None)` to give up with a lone Esc, or the combo.
-fn pressed_combo(ui: &Ui) -> Option<Option<Result<Combo, ComboError>>> {
-    ui.input(|input| {
-        input.events.iter().find_map(|event| {
-            let (key, modifiers) = match event {
-                egui::Event::Key { key, pressed: true, modifiers, .. } => (*key, *modifiers),
-                // egui turns these two shortcuts into events of their own.
-                egui::Event::Copy => (Key::C, input.modifiers),
-                egui::Event::Cut => (Key::X, input.modifiers),
-                _ => return None,
-            };
-            if key == Key::Escape && modifiers.is_none() {
-                return Some(None);
-            }
-            Some(Some(combo_from(key, modifiers)))
-        })
+fn pressed_combo(events: &[egui::Event], held: egui::Modifiers) -> Option<Option<Result<Combo, ComboError>>> {
+    events.iter().find_map(|event| match event {
+        egui::Event::Key { key: Key::Escape, pressed: true, modifiers, .. } if modifiers.is_none() => Some(None),
+        // egui reports these as keys of their own, but they only begin a combo.
+        egui::Event::Key { key: Key::ControlLeft | Key::ControlRight | Key::ShiftLeft | Key::ShiftRight | Key::AltLeft | Key::AltRight | Key::SuperLeft | Key::SuperRight, .. } => None,
+        egui::Event::Key { key, pressed: true, modifiers, .. } => Some(Some(combo_from(*key, *modifiers))),
+        // egui turns these two shortcuts into events of their own.
+        egui::Event::Copy => Some(Some(combo_from(Key::C, held))),
+        egui::Event::Cut => Some(Some(combo_from(Key::X, held))),
+        _ => None,
     })
 }
 
@@ -381,5 +376,21 @@ mod tests {
             assert_eq!(combo_from(key, ctrl_alt).map(|combo| combo.to_string()), Ok(text.into()));
         }
         assert_eq!(combo_from(Key::P, egui::Modifiers::NONE), Err(ComboError::NoModifier));
+    }
+
+    #[test]
+    fn a_combo_is_complete_only_with_its_last_key() {
+        let press = |key, modifiers| {
+            let event = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+            pressed_combo(&[event], modifiers)
+        };
+        let ctrl = egui::Modifiers { ctrl: true, ..Default::default() };
+        let ctrl_shift = egui::Modifiers { ctrl: true, shift: true, ..Default::default() };
+        for (key, modifiers) in [(Key::ControlLeft, ctrl), (Key::ShiftRight, ctrl_shift), (Key::AltRight, ctrl), (Key::SuperLeft, ctrl)] {
+            assert_eq!(press(key, modifiers), None, "{key:?}");
+        }
+        assert_eq!(press(Key::U, ctrl_shift), Some(Some(Ok(Combo::default()))));
+        assert_eq!(press(Key::Escape, egui::Modifiers::NONE), Some(None));
+        assert_eq!(pressed_combo(&[egui::Event::Copy], ctrl), Some(Some("Ctrl+C".parse())));
     }
 }
