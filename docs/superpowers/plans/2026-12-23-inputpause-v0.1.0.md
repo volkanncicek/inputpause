@@ -4,7 +4,7 @@
 
 **Goal:** Build InputPause, a portable Windows exe that pauses keyboard, mouse, touchpad and touch input for a chosen time so the machine can be cleaned, and that always gives input back.
 
-**Architecture:** Plain-Rust core (`session`, `unlock`, `keys`, `config`, `i18n`) holds every decision about when input returns and is unit-tested without Win32. `platform/windows` is the only `unsafe` module: low-level hooks, one overlay window per monitor, display-awake and the watchdog process. An eframe/egui main window drives the core and the platform layer on the UI thread.
+**Architecture:** One exe with two roles. Without arguments it is the eframe main window; with `--lock` it is the lock process, pure Win32 and never touching eframe, because hooks in an eframe process do not block the Win key (see the spec's spike findings). The main window starts the lock process and is its watchdog. A plain-Rust core (`session`, `unlock`, `keys`, `combo`, `config`, `i18n`) holds every decision about when input returns and is unit-tested without Win32; `platform/windows` is the only `unsafe` module.
 
 **Tech Stack:** Rust stable (the installed toolchain), `eframe`/`egui`, `windows` crate, `serde` + `toml`, `sys-locale`. Add every crate with `cargo add` so `Cargo.toml` gets the current version; never type a version number by hand.
 
@@ -34,23 +34,9 @@
 
 ---
 
-### Task 0: Spike (throwaway, outside the repo)
+### Task 0: Spike (done 2026-12-23)
 
-Settles the three open risks the spec lists before any real code. Lives in the session scratchpad, is never committed, and is deleted when the findings are recorded.
-
-**Files:**
-- Create: `<scratchpad>/spike/` (a `cargo new` binary)
-- Modify: `docs/superpowers/specs/2026-12-18-inputpause-design.md` (record findings only)
-
-- [ ] **Step 1: Build a minimal eframe window that, on a button press, opens a black topmost borderless Win32 window over each monitor and installs `WH_KEYBOARD_LL` and `WH_MOUSE_LL` hooks on the same thread, swallowing everything, and removes all of it after 10 seconds.**
-
-- [ ] **Step 2: Tell the owner what will happen (screens go black, input stops, everything returns after 10 seconds or with Ctrl+Alt+Del) and run it only after the owner says go.**
-
-- [ ] **Step 3: With the owner, record:** (a) whether eframe repaints and the hooks fire while both share the thread; (b) whether three- and four-finger touchpad gestures and touch-screen edge swipes get through; (c) the `cargo build --release` exe size; (d) whether `MSLLHOOKSTRUCT.dwExtraInfo & 0xFFFFFF00 == 0xFF515700` identifies touch-synthesised clicks on this hardware.
-
-- [ ] **Step 4: Write the findings into the spec** (gestures that get through go into Known limits; if the hooks cannot share eframe's thread, the spec gets a dedicated hook thread with its own message loop and Task 5 follows that). Commit the spec change.
-
-- [ ] **Step 5: Delete the spike folder.**
+Findings are in the spec under "Spike findings"; the code was throwaway and is deleted.
 
 ### Task 1: Crate skeleton and command line
 
@@ -59,15 +45,15 @@ Settles the three open risks the spec lists before any real code. Lives in the s
 - Modify: `AGENTS.md` (rewrite for the Rust app: run, test, build, layout, the critical rules kept from the old file)
 
 **Interfaces:**
-- Produces: `enum Mode { App, Watchdog { parent_pid: u32, deadline_unix_ms: u64 } }` and `fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Mode, String>` in `src/cli.rs`.
+- Produces: `enum Mode { App, Lock(LockArgs) }`, `struct LockArgs { seconds: u64, combo: String, language: String }` and `fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Mode, String>` in `src/cli.rs`. The lock form is `--lock <seconds> --combo <combo> --language <en|tr>`; combo defaults to `Ctrl+Shift+U` and language to `en`.
 
 - [ ] **Step 1: `cargo init --name inputpause`, then `cargo add eframe windows toml sys-locale` and `cargo add serde --features derive`; add the `windows` features as later tasks need them. Release profile: `lto = true`, `codegen-units = 1`, `strip = true`, `opt-level = "z"`; `#![windows_subsystem = "windows"]` in `main.rs`.**
 
-- [ ] **Step 2: Write failing tests in `src/cli.rs`:** `no_args_is_app` (`parse_args(["inputpause"])` → `Mode::App`), `watchdog_args` (`["x","--watchdog","1234","1700000000000"]` → `Watchdog { parent_pid: 1234, deadline_unix_ms: 1700000000000 }`), `watchdog_missing_value_is_error`, `unknown_flag_is_error`.
+- [ ] **Step 2: Write failing tests in `src/cli.rs`:** `no_args_is_app` (`parse_args(["inputpause"])` → `Mode::App`), `lock_with_all_args` (`["x","--lock","120","--combo","Ctrl+Alt+P","--language","tr"]`), `lock_uses_defaults` (`["x","--lock","60"]`), `lock_missing_seconds_is_error`, `lock_seconds_out_of_range_is_error` (`0` and `601`), `unknown_flag_is_error`.
 
 - [ ] **Step 3: Run `cargo test cli` → FAIL. Implement `parse_args`. Run again → PASS.**
 
-- [ ] **Step 4: `main.rs` dispatches on `Mode` (the watchdog branch is a `todo!()` until Task 7; the app branch opens an empty eframe window titled "InputPause"). `cargo run` shows the window.**
+- [ ] **Step 4: `main.rs` dispatches on `Mode` (the lock branch is a `todo!()` until Task 5; the app branch opens an empty eframe window titled "InputPause"). `cargo run` shows the window.**
 
 - [ ] **Step 5: Rewrite `AGENTS.md`; commit `Cargo.toml Cargo.lock src AGENTS.md` as "Add the Rust crate skeleton and command-line parsing".**
 
@@ -94,9 +80,9 @@ Settles the three open risks the spec lists before any real code. Lives in the s
 - Create: `src/session.rs`
 
 **Interfaces:**
-- Produces: `enum Phase { Idle, PreLock { ends: Instant }, Locked { deadline: Instant }, Releasing }`, `struct Session` with `fn new() -> Self`, `fn phase(&self) -> &Phase`, `fn start(&mut self, duration: Duration, now: Instant)`, `fn cancel(&mut self)` (only from `PreLock`), `fn unlock(&mut self)` (from `Locked` → `Releasing`), `fn released(&mut self)` (from `Releasing` → `Idle`), `fn tick(&mut self, now: Instant) -> Option<Transition>`, `enum Transition { Lock, Release }`, `fn remaining(&self, now: Instant) -> Option<Duration>`. Time is always passed in, never read inside, so tests are deterministic.
+- Produces: `enum Phase { Locked { deadline: Instant }, Releasing { since: Instant }, Done }`, `struct Session` with `fn start(duration: Duration, now: Instant) -> Self` (enters `Locked`), `fn phase(&self) -> &Phase`, `fn unlock(&mut self, now: Instant)` (`Locked` → `Releasing`), `fn tick(&mut self, now: Instant, all_keys_released: bool)` (`Locked` past its deadline → `Releasing`; `Releasing` → `Done` once all keys are released or 5 seconds have passed), `fn remaining(&self, now: Instant) -> Duration`. Time is always passed in, never read inside, so tests are deterministic. The 3-second pre-lock countdown belongs to the main window (Task 8), before the lock process exists.
 
-- [ ] **Step 1: Failing tests:** `start_enters_prelock_for_3s`, `tick_after_prelock_locks_and_returns_lock` (deadline = prelock end + duration), `cancel_in_prelock_returns_idle`, `cancel_while_locked_is_ignored`, `tick_past_deadline_returns_release`, `tick_long_after_deadline_releases_at_once` (now = deadline + 1 hour, the sleep/resume case), `unlock_moves_to_releasing`, `released_returns_idle`, `start_while_locked_is_ignored`, `remaining_counts_down`.
+- [ ] **Step 1: Failing tests:** `starts_locked_with_deadline`, `tick_before_deadline_stays_locked`, `tick_past_deadline_releases`, `tick_long_after_deadline_releases_at_once` (now = deadline + 1 hour, the sleep/resume case), `unlock_releases_early`, `unlock_while_releasing_keeps_original_since`, `releasing_waits_for_keys`, `releasing_gives_up_after_5s`, `remaining_counts_down_to_zero`.
 
 - [ ] **Step 2: Run `cargo test session` → FAIL; implement; run → PASS.**
 
@@ -110,32 +96,36 @@ Settles the three open risks the spec lists before any real code. Lives in the s
 **Interfaces:**
 - Consumes: `Combo`, `Combo::modifier_vks` (Task 2).
 - Produces in `unlock.rs`: `struct RingHold` with `fn pointer(&mut self, ev: PointerEvent, now: Instant)` and `fn complete(&self, now: Instant) -> bool` (3 s); `enum PointerEvent { Down { inside: bool, synthesized: bool }, Up, Move { inside: bool } }`. `struct ComboHold` with `fn new(combo: Combo) -> Self`, `fn key(&mut self, held: &HashSet<u16>, now: Instant)` and `fn complete(&self, now: Instant) -> bool` (2 s).
-- Produces in `keys.rs`: `struct KeyTracker` with `fn down(&mut self, vk: u16) -> Verdict`, `fn up(&mut self, vk: u16) -> Verdict`, `fn held(&self) -> &HashSet<u16>`, `fn start_swallowing(&mut self)`, `fn stop_swallowing(&mut self)`, `fn all_swallowed_released(&self) -> bool`; `enum Verdict { Swallow, Pass }`. While swallowing, every key-down is swallowed and remembered; a key-up is swallowed only if its key-down was swallowed; after `stop_swallowing`, remembered keys' key-ups are still swallowed until released.
+- Produces in `keys.rs`: `struct KeyTracker` with `fn new(already_held: HashSet<u16>) -> Self` (starts swallowing at once), `fn down(&mut self, vk: u16) -> Verdict`, `fn up(&mut self, vk: u16) -> Verdict`, `fn held(&self) -> &HashSet<u16>`, `fn stop_swallowing(&mut self)`, `fn all_swallowed_released(&self) -> bool`; `enum Verdict { Swallow, Pass }`. While swallowing, every key-down is swallowed; a key that was not already held is remembered, and a key-up is swallowed only for remembered keys. An already-held key auto-repeats, so its repeats must not make it remembered: its key-up has to reach the other apps, which saw its key-down. After `stop_swallowing`, remembered keys' key-ups are still swallowed until released.
 
 - [ ] **Step 1: Failing tests in `unlock.rs`:** `ring_hold_3s_completes`, `ring_released_early_resets`, `ring_leaving_cancels`, `ring_down_outside_never_starts`, `ring_synthesized_touch_ignored`, `combo_hold_2s_completes`, `combo_with_extra_key_never_completes` (combo + `0x41` held), `combo_partial_never_completes`, `combo_release_resets_timer`, `combo_left_or_right_modifier_counts` (`0xA2` left Ctrl and `0xA3` right Ctrl both satisfy ctrl).
 
-- [ ] **Step 2: Failing tests in `keys.rs`:** `swallowed_down_swallows_its_up`, `key_held_before_lock_passes_its_up` (down before `start_swallowing`, up after → `Pass`), `after_stop_remembered_ups_still_swallowed`, `after_stop_new_keys_pass`, `all_swallowed_released_tracks_state`, `held_reflects_physical_state`.
+- [ ] **Step 2: Failing tests in `keys.rs`:** `swallowed_down_swallows_its_up`, `key_held_before_lock_passes_its_up`, `repeat_of_held_key_is_swallowed_but_its_up_passes`, `after_stop_remembered_ups_still_swallowed`, `after_stop_new_keys_pass`, `all_swallowed_released_tracks_state`, `held_reflects_physical_state`.
 
 - [ ] **Step 3: Run `cargo test unlock keys` → FAIL; implement; run → PASS.**
 
 - [ ] **Step 4: Commit `src/unlock.rs src/keys.rs src/main.rs` as "Add hold-to-unlock detectors and key tracking".**
 
-### Task 5: Low-level hooks
+### Task 5: Lock process and low-level hooks
 
 **Files:**
-- Create: `src/platform/mod.rs`, `src/platform/windows/mod.rs`, `src/platform/windows/hooks.rs`
+- Create: `src/platform/mod.rs`, `src/platform/windows/mod.rs`, `src/platform/windows/hooks.rs`, `src/platform/windows/lock.rs`
+- Modify: `src/main.rs` (replace the Task 1 `todo!()`)
 
 **Interfaces:**
-- Consumes: `KeyTracker`, `Verdict` (Task 4).
-- Produces: `struct Hooks` with `fn install(sink: std::sync::mpsc::Sender<InputEvent>) -> windows::core::Result<Hooks>`, `fn set_blocking(&self, on: bool)`, `fn release(&self)` (calls `KeyTracker::stop_swallowing`), `fn all_swallowed_released(&self) -> bool`, and `Drop` that unhooks both hooks. `enum InputEvent { Key { held: HashSet<u16> }, Pointer(PointerEvent) }`, reusing Task 4's `PointerEvent`: the hook knows the ring rectangles, so it computes `inside` and `synthesized` itself and the app only forwards the event to `RingHold`.
+- Consumes: `LockArgs` (Task 1), `Session` (Task 3), `KeyTracker`, `Verdict`, `RingHold`, `ComboHold`, `PointerEvent` (Task 4).
+- Produces in `hooks.rs`: `struct Hooks` with `fn install(already_held: HashSet<u16>, sink: std::sync::mpsc::Sender<InputEvent>) -> windows::core::Result<Hooks>` (blocks from the moment it returns), `fn release(&self)` (calls `KeyTracker::stop_swallowing` and stops blocking the mouse), `fn all_swallowed_released(&self) -> bool`, `fn set_ring_rects(&self, rects: Vec<RECT>)`, and `Drop` that ends the hook thread and unhooks. `enum InputEvent { Key { held: HashSet<u16> }, Pointer(PointerEvent) }`: the hook knows the ring rectangles, so it computes `inside` and `synthesized` itself.
+- Produces in `lock.rs`: `fn run(args: LockArgs) -> windows::core::Result<()>`, the whole life of the lock process: collect held keys with `GetAsyncKeyState`, install the hooks, then loop on this thread's messages with a 50 ms timer, draining `InputEvent`s into `RingHold` and `ComboHold` and calling `Session::tick`, until `Phase::Done`. The clock decides when the lock ends, never the arrival of a `WM_TIMER`, because other code on the thread can post one.
 
-The hook procedures must return within the system hook timeout, so they only update a `thread_local!` state (`RefCell<KeyTracker>`, blocking flag), send an `InputEvent`, and return; no allocation-heavy work, no locks shared with other threads. While blocking: keyboard verdicts come from `KeyTracker`; mouse buttons and wheel are swallowed, moves pass (the cursor must reach the ring), and the left button passes only when the point is inside the ring rectangle the overlay registers (Task 6 sets it through `fn set_ring_rects(rects: Vec<RECT>)`). Synthesised = `dwExtraInfo & 0xFFFFFF00 == 0xFF515700`, as measured in Task 0.
+Both hooks are installed on a dedicated thread that only runs a `GetMessageW` loop. The callbacks do no I/O: they update the tracker, send an `InputEvent` and return, because a late answer makes Windows pass the event on and eventually drop the hook. Mouse buttons and wheel are swallowed everywhere, the ring included (the ring works from the events the hook reports); moves pass. Synthesised = `dwExtraInfo & 0xFFFFFF00 == 0xFF515700`.
 
-- [ ] **Step 1: Implement `Hooks` (no unit tests: the logic it calls is tested in Task 4).**
+- [ ] **Step 1: Implement (the logic it calls is tested in Tasks 3 and 4).**
 
-- [ ] **Step 2: Add a debug-only menu item in the main window, "Hook test (10 s)", that installs the hooks with blocking on and removes them after 10 seconds. Tell the owner what will happen, run it on their go, and check with them: typing does nothing, Win and Alt+Tab do nothing, clicks do nothing, the cursor moves, Ctrl+Alt+Del still works, everything returns after 10 seconds, no modifier is stuck afterwards.**
+- [ ] **Step 2: On the owner's go, run `inputpause --lock 10` and check with them:** typing, Win, Alt+Tab, media keys and clicks do nothing, the cursor moves, Ctrl+Alt+Del works, holding Ctrl+Shift+U for 2 seconds ends it early, everything returns after 10 seconds, and no modifier is stuck afterwards, including one held while the lock started.
 
-- [ ] **Step 3: Commit `src/platform src/main.rs Cargo.toml Cargo.lock` as "Add keyboard and mouse low-level hooks".**
+- [ ] **Step 3: Commit `src/platform src/main.rs Cargo.toml Cargo.lock` as "Add the lock process with keyboard and mouse hooks".**
+
+- [ ] **Step 4: Independent review of this task's diff by a fresh subagent; fix what it confirms before Task 6.**
 
 ### Task 6: Overlay windows and display-awake
 
@@ -154,36 +144,39 @@ One borderless `WS_EX_TOPMOST | WS_EX_TOOLWINDOW` popup per monitor from `EnumDi
 
 - [ ] **Step 2: Implement `Overlays` and `power.rs`.**
 
-- [ ] **Step 3: Extend the debug "Hook test" to show the overlays as well. Run it on the owner's go and check: every monitor black including the taskbar, time and ring visible, touching the touch screen does nothing, unplugging or plugging a monitor keeps every screen covered, the display does not dim during a 10-second test with a short screen timeout.**
+- [ ] **Step 3: Show the overlays from `lock::run`, then on the owner's go run `inputpause --lock 20` and check:** every monitor black including the taskbar, time and ring visible, holding the ring for 3 seconds ends it early, plugging or unplugging a monitor keeps every screen covered, the display does not dim with a short screen timeout.
 
 - [ ] **Step 4: Commit `src/platform src/i18n.rs src/main.rs Cargo.toml Cargo.lock` as "Add per-monitor overlays, display-awake and UI strings".**
 
-### Task 7: Watchdog
+- [ ] **Step 5: Independent review of this task's diff by a fresh subagent; fix what it confirms before Task 7.**
+
+### Task 7: Starting and watching the lock process
 
 **Files:**
-- Create: `src/platform/windows/watchdog.rs`
-- Modify: `src/main.rs` (replace the Task 1 `todo!()`)
+- Create: `src/lock_client.rs`
 
 **Interfaces:**
-- Consumes: `Mode::Watchdog` (Task 1).
-- Produces: `fn spawn(deadline: SystemTime) -> std::io::Result<()>` (starts `current_exe() --watchdog <own pid> <deadline_unix_ms + 5000>` detached), `fn run(parent_pid: u32, deadline_unix_ms: u64) -> !` (opens the parent with `SYNCHRONIZE | PROCESS_TERMINATE`; waits until the deadline; if the parent is still alive, terminates it; exits 0). A parent that exits normally ends the wait early. The watchdog uses wall-clock time so a sleep during the lock does not stretch it.
+- Consumes: the `--lock` command line (Task 1).
+- Produces: `struct LockClient` with `fn start(duration: Duration, combo: &Combo, language: Language) -> std::io::Result<LockClient>` and `fn poll(&mut self, now: Instant) -> Option<LockEnd>`; `enum LockEnd { Finished, Failed, Killed }`. It is the watchdog: `poll` kills the child when it is still alive 10 seconds after the lock duration (5 for the releasing phase, 5 of margin). `std::process::Child` is enough, so this file needs no `unsafe`. The kill decision is a plain function `fn overdue(started: Instant, duration: Duration, now: Instant) -> bool`.
 
-- [ ] **Step 1: Implement; add a debug-only `--debug-hang-after-lock` flag that makes the UI thread sleep forever right after locking.**
+- [ ] **Step 1: Failing tests:** `not_overdue_at_deadline`, `not_overdue_while_releasing` (deadline + 5 s), `overdue_after_margin` (deadline + 11 s). Implement; run → PASS.
 
-- [ ] **Step 2: Run a 1-minute lock with the hang flag on the owner's go; check the process disappears about 5 seconds after the deadline and input returns. Run a normal lock and check the watchdog exits when the app exits (Task Manager shows no leftover `InputPause.exe`).**
+- [ ] **Step 2: Add a debug-build-only `--debug-hang` flag that makes the lock process stop pumping messages right after locking. The end-to-end kill is checked in Task 8, once the main window can start a lock.**
 
-- [ ] **Step 3: Commit `src/platform/windows/watchdog.rs src/main.rs` as "Add the watchdog process that ends a hung lock".**
+- [ ] **Step 3: Commit `src/lock_client.rs src/cli.rs src/platform src/main.rs` as "Start the lock process and kill it when it overruns".**
+
+- [ ] **Step 4: Independent review of this task's diff by a fresh subagent; fix what it confirms before Task 8.**
 
 ### Task 8: Main window and wiring
 
 **Files:**
 - Create: `src/app/mod.rs`, `src/app/settings_view.rs`
-- Modify: `src/main.rs` (remove the debug hook test; keep `--debug-hang-after-lock` in debug builds only)
+- Modify: `src/main.rs`
 
 **Interfaces:**
 - Consumes: everything above.
 
-Main window per the spec's sketch: title, one-line description, 1 / 2 / 5 minute buttons, a custom minutes field (accepts whole numbers 1 to 10 only; Pause is disabled while it holds anything else), "Pause input" button, Settings. Pressing Pause: `Session::start`, the window shows "Locking in 3..." with Cancel (Esc too). On `Transition::Lock`: `watchdog::spawn`, `keep_display_awake(true)`, `Hooks::set_blocking(true)`, `Overlays::show`, hide the main window. Each frame (request a repaint every 100 ms while not idle): drain `InputEvent`s into `RingHold` and `ComboHold`, `Session::tick`, `Overlays::update`. On ring or combo complete: `Session::unlock`. On `Transition::Release` or unlock: `Hooks::release`, drop overlays, `keep_display_awake(false)`; when `all_swallowed_released()` drop the hooks, `Session::released`, show the main window. Settings view: combo field (validated with `Combo::parse`, error shown inline), language (System / English / Türkçe), Save calls `config::save` and shows an error if both paths fail.
+Main window per the spec's sketch: title, one-line description, 1 / 2 / 5 minute buttons, a custom minutes field (accepts whole numbers 1 to 10 only; Pause is disabled while it holds anything else), "Pause input" button, Settings. Pressing Pause: the window shows "Locking in 3..." with Cancel (Esc too); when the countdown ends, `LockClient::start`. While a lock runs the window stays open behind the overlays, repaints every 250 ms and calls `LockClient::poll`; hiding it is unnecessary and risks eframe no longer repainting, which would stop the watchdog. On `Finished` it returns to normal; on `Failed` or `Killed` it says so in one line. Closing the window during a lock is not possible, since input is blocked. Settings view: combo field (validated with `Combo::parse`, error shown inline), language (System / English / Türkçe), Save calls `config::save` and shows an error if both paths fail.
 
 - [ ] **Step 1: Implement.**
 

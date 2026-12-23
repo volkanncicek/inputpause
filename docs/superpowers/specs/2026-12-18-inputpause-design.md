@@ -62,7 +62,7 @@ Main window (egui)                       Pre-lock (3 s)                  Locked 
 
 - **Pre-lock:** a 3-second countdown that the user can cancel with the button or Esc, so hands can leave the keyboard. Input is not blocked yet.
 - **Locked:** a black, borderless, topmost window covers each monitor including the taskbar. Black is deliberate: dust and smudges on the screen become visible. The remaining time is large; the unlock ring and the key-combo hint are bright enough to read at low brightness. The cursor still moves (it is needed to reach the ring); clicks and wheel are swallowed everywhere except on the ring.
-- **Resume:** when the timer reaches zero, or an early unlock completes, overlays close, hooks are removed, the main window comes back.
+- **Resume:** when the timer reaches zero, or an early unlock completes, the overlays close, the hooks are removed and the lock process exits, leaving the main window as it was.
 
 ## Unlock and safety
 
@@ -71,21 +71,22 @@ Input comes back on any of these, independently:
 1. **Timer end.** Always armed; the maximum is 10 minutes.
 2. **Hold the ring.** Left button held on the ring for 3 seconds with the cursor staying inside the ring; leaving it or releasing cancels. A cloth sweeping the touchpad cannot complete this. Only real mouse or touchpad input counts: clicks that Windows synthesises from touch or pen (marked in the event's extra info with the `MI_WP_SIGNATURE` value) are ignored, because a cloth resting on the touch screen over the ring is the likeliest accidental unlock while wiping the screen. A touch-only device with no keyboard therefore has no early unlock and resumes on the timer, which is at most 10 minutes. (Agent's call.)
 3. **Hold the key combo.** The configured combo (default Ctrl+Shift+U, changeable in Settings, must contain at least one modifier and one non-modifier) held for 2 seconds while no other key is down. A cloth pressing several keys at once cannot complete this.
-4. **Process exit.** Low-level hooks belong to the process; if it crashes or is killed, Windows removes them. The overlay windows disappear with it.
-5. **Watchdog.** Before the lock starts, the app launches a second copy of itself (`InputPause.exe --watchdog <pid> <deadline>`) in its own process. If the main process is still alive a few seconds after the deadline, the watchdog terminates it, which triggers path 4. This covers a hung UI thread whose topmost overlay would otherwise keep covering the screen.
+4. **Lock process exit.** The lock runs in its own process, and low-level hooks belong to the process that installed them: if it crashes or is killed, Windows removes them and the overlay windows disappear with it.
+5. **Watchdog.** The main app starts the lock process and waits for it. If the lock process is still alive a few seconds after its deadline, the main app terminates it, which triggers path 4. This covers a hung lock whose topmost overlay would otherwise keep covering the screen. If the main app is gone, the lock process still ends on its own timer.
 6. **Ctrl+Alt+Del** is never seen by hooks and always works; Task Manager can end the process.
 
-On unlock, keys that are physically still held must not end up "stuck" in other apps: the hook keeps swallowing key-ups for keys whose key-downs it swallowed until they are released, then removes itself.
+On unlock, keys that are physically still held must not end up "stuck" in other apps: the hook keeps swallowing key-ups for keys whose key-downs it swallowed until they are released (or 5 seconds pass), then removes itself. Keys already down when the lock starts are the mirror case: their auto-repeats are swallowed, but their key-ups pass.
 
 While locked, `SetThreadExecutionState` keeps the display awake; it is cleared on unlock.
 
 ## Structure
 
-- `src/main.rs`: argument parsing (`--watchdog`), starts the app.
+- `src/main.rs`: argument parsing; without arguments it opens the main window, with `--lock` it runs the lock process. One exe, two roles.
 - `src/app/`: the egui main window and settings. Plain Rust.
-- `src/session.rs`: the lock session state machine (Idle, PreLock, Locked, Releasing) and the timer. Plain Rust, unit-tested, no Win32.
+- `src/session.rs`: the lock process's state machine (Locked, Releasing, Done) and the timer. Plain Rust, unit-tested, no Win32.
+- `src/lock_client.rs`: the main window's side of the lock: starts the lock process and acts as its watchdog.
 - `src/unlock.rs`: hold-to-unlock detection for the ring and the key combo, fed with abstract events and timestamps. Plain Rust, unit-tested.
-- `src/platform/windows/`: the only place with `unsafe`: keyboard and mouse low-level hooks, overlay windows per monitor, display-awake, process spawn/terminate for the watchdog. Exposes a small safe interface that `session.rs` drives.
+- `src/platform/windows/`: the only place with `unsafe`: keyboard and mouse low-level hooks, overlay windows per monitor, display-awake, and the lock process's message loop. Exposes a small safe interface that `session.rs` drives.
 - `src/config.rs`: settings (duration, combo, language) as a TOML file beside the exe if writable, otherwise in `%APPDATA%\InputPause`.
 - `src/i18n.rs`: English and Turkish strings.
 
@@ -105,15 +106,15 @@ Known members of this list:
 - **Win+L** locks the session; Windows handles it before any hook. Harmless: the user signs back in, and the lock times out behind it.
 - **Firmware Fn keys** (some brightness, airplane-mode, keyboard-backlight keys).
 - **Elevated windows and UAC prompts.** A non-elevated hook cannot see input aimed at a higher-integrity window, and the secure desktop sits above every overlay. The overlay is brought to the foreground when the lock starts, which covers the usual case; the remaining gap is documented, because the only fix (`uiAccess`) needs a signed, installed, elevated build. (Agent's call, consistent with the no-admin, no-installer goals.)
-- **Touchpad three- and four-finger gestures and touch-screen edge swipes**, if the spike shows they get through.
+- **Touchpad three- and four-finger gestures** (task view, desktop switch). Measured: they get through. Windows offers only a persistent per-user setting to turn them off, which the anti-goals rule out.
+- **Touch-screen edge swipes** are unmeasured, because the development machine showed no touch input; check on a touch device before claiming either way.
 
-## Open risks to settle first (spike)
+## Spike findings (2026-12-23, Windows 11 25H2)
 
-Before the plan's real work, a throwaway spike in a scratch folder measures:
-
-1. Whether eframe's event loop and our own Win32 overlay windows and low-level hooks coexist on one thread (hooks need a message loop on the installing thread).
-2. Whether precision-touchpad three- and four-finger gestures (task view, desktop switch) and touch-screen edge swipes are suppressed while the overlay is foreground. If they get through, they join Known limits.
-3. Release exe size for the chosen stack, for the README.
+- **The lock must run in a process without eframe.** With hooks on eframe's UI thread the keyboard hook saw no key at all. On a dedicated thread in the same process it saw the Win key and returned "swallow", yet Start still opened, with or without AutoHotkey's `vkE8` mask key. In a child process that never starts eframe, Win, Alt+Tab and clicks were all blocked with no mask key. The likely mechanism, documented in LoomDesktop's source, is that Windows skips a process's low-level keyboard hook when the same process registers keyboard Raw Input and owns the foreground window, and winit registers it; the spike did not isolate that cause from the rest of eframe.
+- **Hooks live on a dedicated thread that only pumps messages**, the pattern padlock uses, because Windows passes events on and silently drops a hook whose thread answers too late.
+- **Ordinary touchpad clicks carry no touch marker**, so the ring accepts them. The marker on touch-screen clicks is unmeasured here.
+- **The exe is about 9 MB** with eframe and the size-optimised release profile.
 
 ## Repository
 

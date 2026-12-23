@@ -2,7 +2,7 @@
 
 ## Next
 
-- [ ] **Build InputPause v0.1.0 from the design.** The Rust rewrite described in `docs/superpowers/specs/2026-12-18-inputpause-design.md`. Next: write the implementation plan, move this folder to `inputpause` with `ai-sessions`, then start with the spike the design lists under open risks.
+- [ ] **Build InputPause v0.1.0 from the design.** The Rust rewrite described in `docs/superpowers/specs/2026-12-18-inputpause-design.md`. The plan is `docs/superpowers/plans/2026-12-23-inputpause-v0.1.0.md`. Next: its first unchecked task.
 - [ ] **Bring the repo to the repo standard (`repo-standard` skill).** The release `.exe` must come from a tag workflow with a build-provenance attestation, plus the skill's CI, hooks, Dependabot and SECURITY.md for a Rust desktop app. Next: load the skill once the new GitHub repo exists, show the plan, apply one concern per commit.
 
 ## Later
