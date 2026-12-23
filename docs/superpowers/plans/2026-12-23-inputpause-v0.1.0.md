@@ -97,7 +97,7 @@ Findings are in the spec under "Spike findings"; the code was throwaway and is d
 
 **Interfaces:**
 - Consumes: `LockArgs` (Task 1), `Session` (Task 3), `KeyTracker`, `Verdict`, `RingHold`, `ComboHold`, `PointerEvent` (Task 4).
-- Produces in `hooks.rs`: `struct Hooks` with `fn install(already_held: HashSet<u16>, sink: std::sync::mpsc::Sender<InputEvent>) -> windows::core::Result<Hooks>` (blocks from the moment it returns), `fn release(&self)` (calls `KeyTracker::stop_swallowing` and stops blocking the mouse), `fn all_swallowed_released(&self) -> bool`, `fn set_ring_rects(&self, rects: Vec<RECT>)`, and `Drop` that ends the hook thread and unhooks. `enum InputEvent { Key { held: HashSet<u16> }, Pointer(PointerEvent) }`: the hook knows the ring rectangles, so it computes `inside` and `synthesized` itself.
+- Produces in `hooks.rs`: `struct Hooks` with `fn install(already_held: HashSet<u16>, sink: std::sync::mpsc::Sender<InputEvent>) -> windows::core::Result<Hooks>` (blocks from the moment it returns), `fn release(&self)` (calls `KeyTracker::stop_swallowing` and stops blocking the mouse), `fn all_swallowed_released(&self) -> bool`, `fn unreleased(&self) -> Vec<u16>` for the message when a key never came up, and `Drop` that ends the hook thread and unhooks. `enum InputEvent { Key { held: HashSet<u16> }, Pointer(PointerEvent) }`: the hook knows the ring rectangles, so it computes `inside` and `synthesized` itself.
 - Produces in `gestures.rs`: `struct GestureBlock` with `fn start() -> Option<GestureBlock>` (`None` when `TouchpadGesturesController::IsSupported()` is false or registration fails; the lock then runs without it) and `Drop` that disables the controller. It declares all six `TouchpadGlobalGestureKinds` and handles no events. Create it on the lock's message-loop thread, which the controller requires, after the overlay is in the foreground, because Windows ignores controllers of background processes.
 - Produces in `lock.rs`: `fn run(args: LockArgs) -> windows::core::Result<()>`, the whole life of the lock process: collect held keys with `GetAsyncKeyState`, install the hooks, then loop on this thread's messages with a 50 ms timer, draining `InputEvent`s into `RingHold` and `ComboHold` and calling `Session::tick`, until `Phase::Done`. The clock decides when the lock ends, never the arrival of a `WM_TIMER`, because other code on the thread can post one.
 
@@ -105,11 +105,11 @@ Key-ups on the Ctrl+Alt+Del screen never reach the hook, so `KeyTracker::forget_
 
 Both hooks are installed on a dedicated thread that only runs a `GetMessageW` loop. The callbacks do no I/O: they update the tracker, send an `InputEvent` and return, because a late answer makes Windows pass the event on and eventually drop the hook. Mouse buttons and wheel are swallowed everywhere, the ring included (the ring works from the events the hook reports); moves pass. Synthesised = `dwExtraInfo & 0xFFFFFF00 == 0xFF515700`.
 
-- [ ] **Step 1: Implement (the logic it calls is tested in Tasks 3 and 4).**
+- [x] **Step 1: Implement (the logic it calls is tested in Tasks 3 and 4).**
 
 - [ ] **Step 2: On the owner's go, run `inputpause --lock 10` and check with them:** typing, Win, Alt+Tab, media keys and clicks do nothing, the cursor moves, three- and four-finger touchpad swipes and taps do nothing (this is the first real test of `gestures.rs`; it needs a foreground window, so Task 5 shows one plain black overlay window until Task 6 replaces it), Ctrl+Alt+Del works, holding Ctrl+Shift+U for 2 seconds ends it early, everything returns after 10 seconds, the combo still works after opening and cancelling the Ctrl+Alt+Del screen, and no modifier is stuck afterwards, including one held while the lock started.
 
-- [ ] **Step 3: Commit `src/platform src/main.rs Cargo.toml Cargo.lock` as "Add the lock process with keyboard and mouse hooks".**
+- [x] **Step 3: Commit `src/platform src/main.rs Cargo.toml Cargo.lock` as "Add the lock process with keyboard and mouse hooks".**
 
 - [ ] **Step 4: Independent review of this task's diff by a fresh subagent; fix what it confirms before Task 6.**
 
@@ -120,7 +120,7 @@ Both hooks are installed on a dedicated thread that only runs a `GetMessageW` lo
 - Modify: `src/i18n.rs` (Task 2 created the `Language` enum)
 
 **Interfaces:**
-- Consumes: `set_ring_rects` (Task 5).
+- Adds to `Hooks`: `fn set_ring_rects(&self, rects: Vec<RECT>)`; the hook state already holds the list.
 - Produces: `struct Overlays` with `fn show(text: &OverlayText) -> windows::core::Result<Overlays>`, `fn update(&self, remaining: Duration, ring_progress: f32)`, `fn rebuild(&mut self)` (on `WM_DISPLAYCHANGE`), `Drop` closes all windows. `struct OverlayText { remaining_label: String, hint: String }`. `fn keep_display_awake(on: bool)` in `power.rs` (`SetThreadExecutionState` with `ES_CONTINUOUS | ES_DISPLAY_REQUIRED`, and `ES_CONTINUOUS` alone to clear).
 - Produces in `i18n.rs`: `fn system_language() -> Language` (`sys-locale`; any `tr*` locale → Turkish, everything else English), `fn text(lang: Language, key: Key) -> &'static str` for every UI string.
 

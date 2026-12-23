@@ -5,11 +5,9 @@ mod combo;
 #[allow(dead_code)]
 mod config;
 mod i18n;
-#[allow(dead_code)]
 mod keys;
-#[allow(dead_code)]
+mod platform;
 mod session;
-#[allow(dead_code)]
 mod unlock;
 
 use cli::Mode;
@@ -26,7 +24,13 @@ impl eframe::App for App {
 fn main() -> eframe::Result {
     match cli::parse_args(std::env::args()) {
         Ok(Mode::App) => eframe::run_native("InputPause", eframe::NativeOptions::default(), Box::new(|_cc| Ok(Box::new(App)))),
-        Ok(Mode::Lock(args)) => todo!("lock process: {} s, {}, {}", args.seconds, args.combo, args.language.code()),
+        Ok(Mode::Lock(args)) => {
+            if let Err(error) = platform::windows::lock::run(args) {
+                eprintln!("the lock failed: {error}");
+                std::process::exit(1);
+            }
+            Ok(())
+        }
         Err(message) => {
             eprintln!("{message}");
             std::process::exit(2);

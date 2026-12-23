@@ -33,6 +33,11 @@ impl KeyTracker {
         self.swallowed.is_empty()
     }
 
+    /// Keys pressed during the lock that have not come up yet.
+    pub fn swallowed(&self) -> &HashSet<u16> {
+        &self.swallowed
+    }
+
     /// For when key-ups may have gone unseen, as on the Ctrl+Alt+Del screen: otherwise those keys count as held forever and the combo never matches.
     pub fn forget_keys(&mut self) {
         self.held.clear();

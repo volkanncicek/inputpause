@@ -1,0 +1,212 @@
+use std::collections::HashSet;
+use std::sync::Mutex;
+use std::sync::mpsc::{Sender, channel};
+use std::thread::{self, JoinHandle};
+
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::Result;
+
+use crate::keys::{KeyTracker, Verdict};
+use crate::unlock::PointerEvent;
+
+const LEFT_BUTTON: u16 = 0x01;
+const MOUSE_BUTTONS: [u16; 5] = [LEFT_BUTTON, 0x02, 0x04, 0x05, 0x06];
+/// Shift, Ctrl and Alt without a side. The hook reports only the left and right codes.
+const SIDELESS_MODIFIERS: [u16; 3] = [0x10, 0x11, 0x12];
+
+pub enum InputEvent {
+    Keys { held: HashSet<u16> },
+    Pointer(PointerEvent),
+}
+
+struct State {
+    blocking: bool,
+    keys: KeyTracker,
+    buttons: KeyTracker,
+    ring_rects: Vec<RECT>,
+    sink: Sender<InputEvent>,
+}
+
+/// Windows calls the hook functions without any context of ours, so their state has to be reachable from a static.
+static STATE: Mutex<Option<State>> = Mutex::new(None);
+
+/// Blocks keyboard and mouse from `install` until `release`. Dropping it, or the process ending, removes the hooks.
+pub struct Hooks {
+    thread_id: u32,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Hooks {
+    pub fn install(sink: Sender<InputEvent>) -> Result<Self> {
+        let (buttons, keys) = held_keys().into_iter().partition(|key| MOUSE_BUTTONS.contains(key));
+        *STATE.lock().unwrap() = Some(State { blocking: true, keys: KeyTracker::new(keys), buttons: KeyTracker::new(buttons), ring_rects: Vec::new(), sink });
+
+        // The hooks get a thread that does nothing else: when a hook answers late, Windows lets the input through and in the end drops the hook.
+        let (ready, installed) = channel();
+        let thread = thread::spawn(move || {
+            let hooks = InstalledHooks::new();
+            // SAFETY: takes no pointers.
+            let thread_id = unsafe { GetCurrentThreadId() };
+            let _ = ready.send(hooks.as_ref().map(|_| thread_id).map_err(Clone::clone));
+            if hooks.is_ok() {
+                run_message_loop();
+            }
+        });
+        let thread_id = installed.recv().expect("the hook thread reports before it ends")?;
+        Ok(Self { thread_id, thread: Some(thread) })
+    }
+
+    /// Lets input through again, except the rest of any key or button press that began during the lock.
+    pub fn release(&self) {
+        with_state(|state| {
+            state.blocking = false;
+            state.keys.stop_swallowing();
+            state.buttons.stop_swallowing();
+        });
+    }
+
+    pub fn all_swallowed_released(&self) -> bool {
+        with_state(|state| state.keys.all_swallowed_released() && state.buttons.all_swallowed_released()).unwrap_or(true)
+    }
+
+    /// Virtual-key codes, mouse buttons included, that were pressed during the lock and have not come up yet.
+    pub fn unreleased(&self) -> Vec<u16> {
+        with_state(|state| state.keys.swallowed().union(state.buttons.swallowed()).copied().collect()).unwrap_or_default()
+    }
+}
+
+impl Drop for Hooks {
+    fn drop(&mut self) {
+        // SAFETY: takes no pointers. If it fails there is no loop to wait for, and joining would hang.
+        let asked_to_quit = unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) };
+        if let (Ok(()), Some(thread)) = (asked_to_quit, self.thread.take()) {
+            let _ = thread.join();
+        }
+    }
+}
+
+struct InstalledHooks {
+    keyboard: HHOOK,
+    mouse: HHOOK,
+    desktop_switch: HWINEVENTHOOK,
+}
+
+impl InstalledHooks {
+    fn new() -> Result<Self> {
+        // SAFETY: the callbacks match the signature Windows expects for each hook and live as long as the program.
+        unsafe {
+            let module = GetModuleHandleW(None)?;
+            let keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_keyboard), Some(module.into()), 0)?;
+            let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), Some(module.into()), 0).inspect_err(|_| {
+                let _ = UnhookWindowsHookEx(keyboard);
+            })?;
+            let desktop_switch = SetWinEventHook(EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH, None, Some(on_desktop_switch), 0, 0, WINEVENT_OUTOFCONTEXT);
+            Ok(Self { keyboard, mouse, desktop_switch })
+        }
+    }
+}
+
+impl Drop for InstalledHooks {
+    fn drop(&mut self) {
+        // SAFETY: the handles came from `new`, and this runs on the thread that created them.
+        unsafe {
+            let _ = UnhookWindowsHookEx(self.keyboard);
+            let _ = UnhookWindowsHookEx(self.mouse);
+            let _ = UnhookWinEvent(self.desktop_switch);
+        }
+    }
+}
+
+fn run_message_loop() {
+    let mut message = MSG::default();
+    // SAFETY: `message` outlives each call. The result is -1 on error, which must end the loop as well.
+    while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {}
+}
+
+fn with_state<T>(action: impl FnOnce(&mut State) -> T) -> Option<T> {
+    STATE.lock().unwrap().as_mut().map(action)
+}
+
+fn held_keys() -> HashSet<u16> {
+    // SAFETY: takes no pointers. The top bit, which makes the value negative, means the key is down.
+    (0x01..=0xFE).filter(|key| !SIDELESS_MODIFIERS.contains(key) && unsafe { GetAsyncKeyState((*key).into()) } < 0).collect()
+}
+
+unsafe extern "system" fn on_keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 {
+        // SAFETY: for a non-negative code Windows passes a pointer to this struct, valid during the call.
+        let event = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
+        let key = event.vkCode as u16;
+        let verdict = with_state(|state| {
+            let verdict = if event.flags.contains(LLKHF_UP) { state.keys.up(key) } else { state.keys.down(key) };
+            let _ = state.sink.send(InputEvent::Keys { held: state.keys.held().clone() });
+            verdict
+        });
+        if verdict == Some(Verdict::Swallow) {
+            return LRESULT(1);
+        }
+    }
+    // SAFETY: passes on exactly what Windows handed in.
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+unsafe extern "system" fn on_mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 {
+        // SAFETY: for a non-negative code Windows passes a pointer to this struct, valid during the call.
+        let event = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
+        if with_state(|state| state.mouse(wparam.0 as u32, event)) == Some(Verdict::Swallow) {
+            return LRESULT(1);
+        }
+    }
+    // SAFETY: passes on exactly what Windows handed in.
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+/// Runs when the Ctrl+Alt+Del or a UAC screen comes or goes. Key-ups on those screens never reach the hook.
+unsafe extern "system" fn on_desktop_switch(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    with_state(|state| {
+        state.keys.forget_keys();
+        state.buttons.forget_keys();
+        let _ = state.sink.send(InputEvent::Keys { held: HashSet::new() });
+        let _ = state.sink.send(InputEvent::Pointer(PointerEvent::Up));
+    });
+}
+
+impl State {
+    fn mouse(&mut self, message: u32, event: &MSLLHOOKSTRUCT) -> Verdict {
+        let x_button = if event.mouseData >> 16 == 1 { 0x05 } else { 0x06 };
+        match message {
+            WM_MOUSEMOVE => {
+                let _ = self.sink.send(InputEvent::Pointer(PointerEvent::Move { inside: self.on_ring(event.pt) }));
+                Verdict::Pass
+            }
+            WM_LBUTTONDOWN => {
+                // Windows marks the clicks it makes out of touch and pen input with this signature.
+                let synthesized = event.dwExtraInfo & 0xFFFF_FF00 == 0xFF51_5700;
+                let _ = self.sink.send(InputEvent::Pointer(PointerEvent::Down { inside: self.on_ring(event.pt), synthesized }));
+                self.buttons.down(LEFT_BUTTON)
+            }
+            WM_LBUTTONUP => {
+                let _ = self.sink.send(InputEvent::Pointer(PointerEvent::Up));
+                self.buttons.up(LEFT_BUTTON)
+            }
+            WM_RBUTTONDOWN => self.buttons.down(0x02),
+            WM_RBUTTONUP => self.buttons.up(0x02),
+            WM_MBUTTONDOWN => self.buttons.down(0x04),
+            WM_MBUTTONUP => self.buttons.up(0x04),
+            WM_XBUTTONDOWN => self.buttons.down(x_button),
+            WM_XBUTTONUP => self.buttons.up(x_button),
+            _ if self.blocking => Verdict::Swallow,
+            _ => Verdict::Pass,
+        }
+    }
+
+    fn on_ring(&self, point: POINT) -> bool {
+        self.ring_rects.iter().any(|ring| (ring.left..ring.right).contains(&point.x) && (ring.top..ring.bottom).contains(&point.y))
+    }
+}
