@@ -7,6 +7,7 @@ use windows::Win32::Graphics::GdiPlus::{
     self, GdipCreateFromHDC, GdipCreatePen1, GdipDeleteGraphics, GdipDeletePen, GdipDrawArc, GdipSetSmoothingMode, GdiplusStartup, GdiplusStartupInput, SmoothingModeAntiAlias, UnitPixel,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Error, PCWSTR, Result, w};
@@ -144,6 +145,8 @@ fn cover_monitors() -> Result<Vec<HWND>> {
             )?
         };
         overlays.0.push(window);
+        // SAFETY: the window was made above. Windows drops the registration together with the window.
+        unsafe { WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION)? };
     }
     // Windows hands touchpad gestures only to the foreground process.
     // SAFETY: the window was made above.
@@ -172,6 +175,9 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM,
         // Another program may close the window, as taskkill does. That has to end the whole lock, or input would stay blocked with nothing on the screen.
         // SAFETY: takes no pointers.
         WM_CLOSE => unsafe { PostQuitMessage(0) },
+        // Win+L cannot be blocked, and the hooks also reach the sign-in screen's front page: staying on would keep the user out until the timer ends.
+        // SAFETY: takes no pointers.
+        WM_WTSSESSION_CHANGE if wparam.0 as u32 == WTS_SESSION_LOCK => unsafe { PostQuitMessage(0) },
         // SAFETY: passes on exactly what Windows handed in.
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }

@@ -73,7 +73,8 @@ Input comes back on any of these, independently:
 3. **Hold the key combo.** The configured combo (default Ctrl+Shift+U, changeable in Settings, must contain at least one modifier and one non-modifier) held for 2 seconds while no other key is down. A cloth pressing several keys at once cannot complete this.
 4. **Lock process exit.** The lock runs in its own process, and low-level hooks belong to the process that installed them: if it crashes or is killed, Windows removes them and the overlay windows disappear with it.
 5. **Watchdog.** The main app starts the lock process and waits for it. If the lock process is still alive a few seconds after its deadline, the main app terminates it, which triggers path 4. This covers a hung lock whose topmost overlay would otherwise keep covering the screen. The lock process also carries its own last resort for when the main app is gone: a second thread that ends the process 10 seconds after the deadline, whatever the main thread is doing.
-6. **Ctrl+Alt+Del** ends the lock. Windows always opens its screen, whatever the hooks do, and it is the keys people try when a machine seems stuck. Win+L and UAC prompts do not end the lock.
+6. **Ctrl+Alt+Del** ends the lock. Windows always opens its screen, whatever the hooks do, and it is the keys people try when a machine seems stuck. UAC prompts do not end the lock.
+7. **The session gets locked**, by Win+L or otherwise. Measured: the hooks also blocked the sign-in screen's front page, so the user could not get back in until the lock ended.
 
 On unlock, keys that are physically still held must not end up "stuck" in other apps: the hook keeps swallowing key-ups for keys whose key-downs it swallowed until they are released (or 5 seconds pass), then removes itself. Keys already down when the lock starts are the mirror case: their auto-repeats are swallowed, but their key-ups pass.
 
@@ -103,7 +104,7 @@ Policy, decided by the owner: what cannot be blocked without a driver, elevation
 
 Known members of this list:
 
-- **Win+L** locks the session; Windows handles it before any hook. Harmless: the user signs back in, and the lock times out behind it.
+- **Win+L** locks the session before any hook can stop it, and that ends the lock (see Unlock and safety).
 - **Firmware Fn keys** (some brightness, airplane-mode, keyboard-backlight keys).
 - **Elevated windows and UAC prompts.** A non-elevated hook cannot see input aimed at a higher-integrity window, and the secure desktop sits above every overlay. The overlay is brought to the foreground when the lock starts, which covers the usual case; the remaining gap is documented, because the only fix (`uiAccess`) needs a signed, installed, elevated build. (Agent's call, consistent with the no-admin, no-installer goals.)
 - **Touchpad three- and four-finger gestures on Windows versions without `TouchpadGesturesController`.** Where `TouchpadGesturesController::IsSupported()` is true, the lock process registers for these gestures and ignores them: Windows routes them to the foreground process instead of its own handler, and nothing persists after the process ends. Confirmed on the development machine: three- and four-finger swipes did nothing during a lock. Without that API they get through, as measured in the spike. See https://learn.microsoft.com/en-us/windows/win32/input-precisiontouchpad/touchpadgesturescontroller.
