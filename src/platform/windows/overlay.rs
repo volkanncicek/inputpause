@@ -4,7 +4,8 @@ use std::time::Duration;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::GdiPlus::{
-    self, GdipCreateFromHDC, GdipCreatePen1, GdipDeleteGraphics, GdipDeletePen, GdipDrawArc, GdipSetSmoothingMode, GdiplusStartup, GdiplusStartupInput, SmoothingModeAntiAlias, UnitPixel,
+    self, CombineModeReplace, FillModeAlternate, GdipAddPathArc, GdipClosePathFigure, GdipCreateFromHDC, GdipCreatePath, GdipCreateSolidFill, GdipDeleteBrush, GdipDeleteGraphics, GdipDeletePath,
+    GdipFillPath, GdipSetClipRect, GdipSetSmoothingMode, GdiplusStartup, GdiplusStartupInput, GpGraphics, SmoothingModeAntiAlias,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification};
@@ -14,17 +15,15 @@ use windows::core::{BOOL, Error, PCWSTR, Result, w};
 
 use crate::combo::Combo;
 use crate::i18n::Language;
+use crate::theme::{CASE, DIGITS_FONT, Rgb, TEXT_FONT, mix};
 
 const CLASS_NAME: PCWSTR = w!("InputPauseOverlay");
-const WHITE: COLORREF = COLORREF(0x00F2_F2F2);
-const GREY: COLORREF = COLORREF(0x00B0_B0B0);
 
 struct View {
     remaining: String,
-    remaining_label: &'static str,
     hold: &'static str,
     hint: String,
-    ring_progress: f32,
+    hold_progress: f32,
     monitors_changed: bool,
 }
 
@@ -33,25 +32,22 @@ thread_local! {
     static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
 }
 
-/// One black window over each monitor, showing the time left and the unlock ring.
+/// One black window over each monitor, showing the time left and the unlock button.
 pub struct Overlays(Vec<HWND>);
 
 impl Overlays {
     pub fn show(remaining: Duration, combo: Combo, language: Language) -> Result<Self> {
         let texts = language.texts();
-        VIEW.set(Some(View {
-            remaining: clock(remaining),
-            remaining_label: texts.remaining,
-            hold: texts.hold,
-            hint: texts.unlock_hint.replace("{combo}", &combo.to_string()),
-            ring_progress: 0.0,
-            monitors_changed: false,
-        }));
+        VIEW.set(Some(View { remaining: clock(remaining), hold: texts.hold, hint: texts.unlock_hint.replace("{combo}", &combo.to_string()), hold_progress: 0.0, monitors_changed: false }));
         // SAFETY: the class name, the callback and the module all live as long as the program, and `token` as long as the call.
         unsafe {
             let mut token = 0;
             let input = GdiplusStartupInput { GdiplusVersion: 1, ..Default::default() };
             GdiplusStartup(&mut token, &input, std::ptr::null_mut());
+            for font in [TEXT_FONT, DIGITS_FONT] {
+                let mut count = 0;
+                AddFontMemResourceEx(font.as_ptr().cast(), font.len() as u32, None, &raw mut count);
+            }
             let class = WNDCLASSW {
                 lpfnWndProc: Some(on_message),
                 hInstance: GetModuleHandleW(None)?.into(),
@@ -65,14 +61,14 @@ impl Overlays {
         Ok(Self(cover_monitors()?))
     }
 
-    /// Returns true when the monitors changed and the ring moved with them.
-    pub fn update(&mut self, remaining: Duration, ring_progress: f32) -> Result<bool> {
-        let (time_changed, ring_changed, monitors_changed) = VIEW.with_borrow_mut(|view| {
+    /// Returns true when the monitors changed and the button moved with them.
+    pub fn update(&mut self, remaining: Duration, hold_progress: f32) -> Result<bool> {
+        let (time_changed, hold_changed, monitors_changed) = VIEW.with_borrow_mut(|view| {
             let Some(view) = view else { return (false, false, false) };
             let remaining = clock(remaining);
-            let changes = (view.remaining != remaining, view.ring_progress != ring_progress, view.monitors_changed);
+            let changes = (view.remaining != remaining, view.hold_progress != hold_progress, view.monitors_changed);
             view.remaining = remaining;
-            view.ring_progress = ring_progress;
+            view.hold_progress = hold_progress;
             view.monitors_changed = false;
             changes
         });
@@ -83,24 +79,20 @@ impl Overlays {
             return Ok(true);
         }
         for window in &self.0 {
-            let layout = Layout::of(*window);
-            if time_changed {
-                redraw(*window, layout.time());
-            }
-            if ring_changed {
-                redraw(*window, layout.ring());
+            if time_changed || hold_changed {
+                redraw(*window, Layout::of(*window).button());
             }
         }
         Ok(false)
     }
 
-    /// The ring on every monitor, in screen coordinates.
-    pub fn ring_rects(&self) -> Vec<RECT> {
+    /// The unlock button on every monitor, in screen coordinates.
+    pub fn unlock_button_rects(&self) -> Vec<RECT> {
         let on_screen = |window: &HWND| {
             let mut frame = RECT::default();
             // SAFETY: `frame` outlives the call.
             unsafe { GetWindowRect(*window, &mut frame).ok()? };
-            Some(shifted(Layout::of(*window).ring(), frame.left, frame.top))
+            Some(shifted(Layout::of(*window).button(), frame.left, frame.top))
         };
         self.0.iter().filter_map(on_screen).collect()
     }
@@ -189,7 +181,7 @@ fn redraw(window: HWND, area: RECT) {
     let _ = unsafe { InvalidateRect(Some(window), Some(&area), false) };
 }
 
-/// Draws into a bitmap first and copies it over in one step, so the ring does not flicker while it fills.
+/// Draws into a bitmap first and copies it over in one step, so the button does not flicker while it fills.
 fn paint(window: HWND) {
     let layout = Layout::of(window);
     // SAFETY: every handle made here is released here, after the objects using it are deselected.
@@ -237,28 +229,18 @@ impl Layout {
         (points as f32 * self.scale) as i32
     }
 
-    /// A full-width band, placed relative to the middle of the screen.
-    fn band(&self, top: i32, height: i32) -> RECT {
-        let top = self.height / 2 + self.pixels(top);
-        RECT { left: 0, top, right: self.width, bottom: top + self.pixels(height) }
+    /// An area in points, placed relative to the middle of the screen.
+    fn area(&self, left: i32, top: i32, width: i32, height: i32) -> RECT {
+        let (left, top) = (self.width / 2 + self.pixels(left), self.height / 2 + self.pixels(top));
+        RECT { left, top, right: left + self.pixels(width), bottom: top + self.pixels(height) }
     }
 
-    fn time(&self) -> RECT {
-        self.band(-240, 150)
-    }
-
-    fn time_label(&self) -> RECT {
-        self.band(-90, 30)
-    }
-
-    fn ring(&self) -> RECT {
-        let band = self.band(-20, 160);
-        let half = (band.bottom - band.top) / 2;
-        RECT { left: self.width / 2 - half, right: self.width / 2 + half, ..band }
+    fn button(&self) -> RECT {
+        self.area(-140, -190, 280, 270)
     }
 
     fn hint(&self) -> RECT {
-        self.band(170, 30)
+        self.area(-400, 110, 800, 30)
     }
 }
 
@@ -270,34 +252,39 @@ fn draw(canvas: HDC, origin: POINT, layout: &Layout, view: &View) {
         let _ = PatBlt(canvas, 0, 0, layout.width, layout.height, BLACKNESS);
         SetBkMode(canvas, TRANSPARENT);
     }
-    write(canvas, &view.remaining, place(layout.time()), layout.pixels(130), WHITE);
-    write(canvas, view.remaining_label, place(layout.time_label()), layout.pixels(20), GREY);
-    draw_ring(canvas, place(layout.ring()), layout.scale, view.ring_progress);
-    write(canvas, view.hold, place(layout.ring()), layout.pixels(20), WHITE);
-    write(canvas, &view.hint, place(layout.hint()), layout.pixels(20), WHITE);
+    let body = place(layout.button());
+    // The key goes down under the finger, as the one in the main window does.
+    let travel = if view.hold_progress > 0.0 { layout.pixels(14) } else { 0 };
+    let body = RECT { top: body.top + travel, ..body };
+    let (side, rim) = (layout.pixels(16), layout.pixels(6));
+    let top = RECT { left: body.left + side, top: body.top + rim, right: body.right - side, bottom: body.top + layout.pixels(240) };
+    draw_key(canvas, body, top, layout.scale, view.hold_progress);
+    write(canvas, w!("InputPause Digits"), &view.remaining, RECT { bottom: top.bottom - layout.pixels(50), ..top }, layout.pixels(96), [0xFF; 3]);
+    write(canvas, w!("InputPause Text"), view.hold, RECT { top: top.bottom - layout.pixels(76), ..top }, layout.pixels(20), [0xFF; 3]);
+    write(canvas, w!("InputPause Text"), &view.hint, place(layout.hint()), layout.pixels(20), [0xB6, 0xBC, 0xCB]);
 }
 
-fn write(canvas: HDC, text: &str, mut area: RECT, size: i32, color: COLORREF) {
-    let mut font = LOGFONTW { lfHeight: -size, lfQuality: ANTIALIASED_QUALITY, ..Default::default() };
-    for (slot, letter) in font.lfFaceName.iter_mut().zip("Segoe UI".encode_utf16()) {
-        *slot = letter;
-    }
+fn write(canvas: HDC, font: PCWSTR, text: &str, mut area: RECT, size: i32, [red, green, blue]: Rgb) {
+    let mut description = LOGFONTW { lfHeight: -size, lfQuality: ANTIALIASED_QUALITY, ..Default::default() };
     let mut text: Vec<u16> = text.encode_utf16().collect();
     // SAFETY: the font is deselected before it is deleted, and all pointers outlive the calls.
     unsafe {
-        let font = CreateFontIndirectW(&font);
+        for (slot, letter) in description.lfFaceName.iter_mut().zip(font.as_wide()) {
+            *slot = *letter;
+        }
+        let font = CreateFontIndirectW(&description);
         let previous = SelectObject(canvas, font.into());
-        SetTextColor(canvas, color);
+        SetTextColor(canvas, COLORREF(u32::from_le_bytes([red, green, blue, 0])));
         DrawTextW(canvas, &mut text, &mut area, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(canvas, previous);
         let _ = DeleteObject(font.into());
     }
 }
 
-/// GDI+ instead of GDI, whose curves have jagged edges.
-fn draw_ring(canvas: HDC, area: RECT, scale: f32, progress: f32) {
-    let line = 10.0 * scale;
-    let (x, y, size) = (area.left as f32 + line, area.top as f32 + line, (area.right - area.left) as f32 - 2.0 * line);
+/// The big key, filling from the bottom up while it is held. GDI+ instead of GDI, whose curves have jagged edges.
+fn draw_key(canvas: HDC, body: RECT, top: RECT, scale: f32, progress: f32) {
+    let black = [0; 3];
+    let filled = (top.bottom - top.top) as f32 * progress;
     // SAFETY: GDI+ was started in `Overlays::show`; everything created here is deleted here.
     unsafe {
         let mut graphics = std::ptr::null_mut();
@@ -305,13 +292,31 @@ fn draw_ring(canvas: HDC, area: RECT, scale: f32, progress: f32) {
             return;
         }
         GdipSetSmoothingMode(graphics, SmoothingModeAntiAlias);
-        for (color, sweep) in [(0xFF60_6060, 360.0), (0xFF3D_DC84, 360.0 * progress)] {
-            let mut pen = std::ptr::null_mut();
-            GdipCreatePen1(color, line, UnitPixel, &mut pen);
-            GdipDrawArc(graphics, pen, x, y, size, size, -90.0, sweep);
-            GdipDeletePen(pen);
-        }
+        fill_rounded(graphics, body, 32.0 * scale, mix(black, CASE, 0.5));
+        fill_rounded(graphics, top, 24.0 * scale, mix(black, CASE, 0.25));
+        GdipSetClipRect(graphics, top.left as f32, top.bottom as f32 - filled, (top.right - top.left) as f32, filled + 1.0, CombineModeReplace);
+        fill_rounded(graphics, top, 24.0 * scale, CASE);
         GdipDeleteGraphics(graphics);
+    }
+}
+
+/// # Safety
+/// `graphics` must be a live GDI+ graphics object.
+unsafe fn fill_rounded(graphics: *mut GpGraphics, area: RECT, radius: f32, [red, green, blue]: Rgb) {
+    let size = 2.0 * radius;
+    let (left, top, right, bottom) = (area.left as f32, area.top as f32, area.right as f32 - size, area.bottom as f32 - size);
+    // SAFETY: the caller vouches for `graphics`; the path and the brush are created and deleted here.
+    unsafe {
+        let (mut path, mut brush) = (std::ptr::null_mut(), std::ptr::null_mut());
+        GdipCreatePath(FillModeAlternate, &mut path);
+        for (x, y, start) in [(left, top, 180.0), (right, top, 270.0), (right, bottom, 0.0), (left, bottom, 90.0)] {
+            GdipAddPathArc(path, x, y, size, size, start, 90.0);
+        }
+        GdipClosePathFigure(path);
+        GdipCreateSolidFill(u32::from_be_bytes([0xFF, red, green, blue]), &mut brush);
+        GdipFillPath(graphics, brush.cast(), path);
+        GdipDeleteBrush(brush.cast());
+        GdipDeletePath(path);
     }
 }
 
@@ -341,7 +346,7 @@ mod tests {
     #[test]
     fn everything_fits_a_small_scaled_screen() {
         let layout = Layout { width: 1366, height: 768, scale: 1.25 };
-        assert!(layout.time().top >= 0);
+        assert!(layout.button().top >= 0);
         assert!(layout.hint().bottom <= layout.height);
     }
 }

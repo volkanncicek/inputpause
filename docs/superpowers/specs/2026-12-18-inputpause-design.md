@@ -11,7 +11,7 @@ A second goal is that the codebase is a vehicle for learning Rust: the owner rea
 ## Goals
 
 - One portable `InputPause.exe`: download, double-click, works. No installer, no admin rights, no driver.
-- Clean mode for a fixed time: presets of 1, 2 and 5 minutes, custom value up to 10 minutes.
+- Clean mode for a fixed time: 1 to 10 whole minutes.
 - While paused: every key a low-level hook can see is swallowed (letters, Win, Alt+Tab, media, volume, F-keys, the unlock combo while it is not complete), mouse/touchpad buttons and wheel are swallowed, touch input lands on a covering overlay, the display does not go to sleep. What Windows or the firmware handles before a hook sees it is documented, not fought (see Known limits).
 - Input comes back on several independent paths (see Safety).
 - English and Turkish UI, chosen from the system locale.
@@ -47,21 +47,10 @@ Python was ruled out not for size but for the hook-reliability and antivirus pro
 
 ## User flow
 
-```
-Main window (egui)                       Pre-lock (3 s)                  Locked (every monitor)
-+---------------------------+            +----------------------+        +---------------------------+
-| InputPause                |            |  Locking in 3...     |        |                           |
-| Clean your keyboard and   |  [Pause]   |  [ Cancel ]  (Esc)   |  -->   |          4:32             |
-| screen safely.            |  ------->  +----------------------+        |      remaining            |
-|  ( 1 min ) (*2 min) (5 min)|                                           |        (  ring  )         |
-|  custom: [  ] min (<=10)  |                                            |  hold the ring 3 s, or    |
-|  [ Pause input ]          |                                            |  hold Ctrl+Shift+U 2 s    |
-|  Settings                 |                                            |  to resume early          |
-+---------------------------+                                            +---------------------------+
-```
+The main window is one big keycap in a cobalt keyboard case. The key shows the minutes; minus, plus, the mouse wheel and the arrow keys change them from 1 to 10. Settings holds the unlock combo and the language.
 
-- **Pre-lock:** a 3-second countdown that the user can cancel with the button or Esc, so hands can leave the keyboard. Input is not blocked yet.
-- **Locked:** a black, borderless, topmost window covers each monitor including the taskbar. Black is deliberate: dust and smudges on the screen become visible. The remaining time is large; the unlock ring and the key-combo hint are bright enough to read at low brightness. The cursor still moves (it is needed to reach the ring); clicks and wheel are swallowed everywhere except on the ring.
+- **Pre-lock:** pressing the key keeps it down and counts 3 seconds on it, so hands can leave the keyboard. A button or Esc cancels. Input is not blocked yet, but the lock process already starts and waits, because a virus scanner can hold up a new process for seconds.
+- **Locked:** a black, borderless, topmost window covers each monitor including the taskbar. Black is deliberate: dust and smudges on the screen become visible. Each window shows the same key in dark, with the time left on it; it fills from the bottom while it is held. The cursor still moves, because it has to reach the key; clicks and wheel are swallowed everywhere.
 - **Resume:** when the timer reaches zero, or an early unlock completes, the overlays close, the hooks are removed and the lock process exits, leaving the main window as it was.
 
 ## Unlock and safety
@@ -69,7 +58,7 @@ Main window (egui)                       Pre-lock (3 s)                  Locked 
 Input comes back on any of these, independently:
 
 1. **Timer end.** Always armed; the maximum is 10 minutes.
-2. **Hold the ring.** Left button held on the ring for 3 seconds with the cursor staying inside the ring; leaving it or releasing cancels. A cloth sweeping the touchpad cannot complete this. Only real mouse or touchpad input counts: clicks that Windows synthesises from touch or pen (marked in the event's extra info with the `MI_WP_SIGNATURE` value) are ignored, because a cloth resting on the touch screen over the ring is the likeliest accidental unlock while wiping the screen. A touch-only device with no keyboard therefore has no early unlock and resumes on the timer, which is at most 10 minutes. (Agent's call.)
+2. **Hold the unlock button**, the big key on the black screen. Left mouse button held on it for 3 seconds with the cursor staying inside; leaving it or releasing cancels. A cloth sweeping the touchpad cannot complete this. Only real mouse or touchpad input counts: clicks that Windows synthesises from touch or pen (marked in the event's extra info with the `MI_WP_SIGNATURE` value) are ignored, because a cloth resting on the touch screen over the unlock button is the likeliest accidental unlock while wiping the screen. A touch-only device with no keyboard therefore has no early unlock and resumes on the timer, which is at most 10 minutes. (Agent's call.)
 3. **Hold the key combo.** The configured combo (default Ctrl+Shift+U, changeable in Settings, must contain at least one modifier and one non-modifier) held for 2 seconds while no other key is down. A cloth pressing several keys at once cannot complete this.
 4. **Lock process exit.** The lock runs in its own process, and low-level hooks belong to the process that installed them: if it crashes or is killed, Windows removes them and the overlay windows disappear with it.
 5. **Watchdog.** The main app starts the lock process and waits for it. If the lock process is still alive a few seconds after its deadline, the main app terminates it, which triggers path 4. This covers a hung lock whose topmost overlay would otherwise keep covering the screen. The lock process also carries its own last resort for when the main app is gone: a second thread that ends the process 10 seconds after the deadline, whatever the main thread is doing.
@@ -86,7 +75,7 @@ While locked, `SetThreadExecutionState` keeps the display awake; it is cleared o
 - `src/app/`: the egui main window and settings. Plain Rust.
 - `src/session.rs`: the lock process's state machine (Locked, Releasing, Done) and the timer. Plain Rust, unit-tested, no Win32.
 - `src/lock_client.rs`: the main window's side of the lock: starts the lock process and acts as its watchdog.
-- `src/unlock.rs`: hold-to-unlock detection for the ring and the key combo, fed with abstract events and timestamps. Plain Rust, unit-tested.
+- `src/unlock.rs`: hold-to-unlock detection for the unlock button and the key combo, fed with abstract events and timestamps. Plain Rust, unit-tested.
 - `src/platform/windows/`: the only place with `unsafe`: keyboard and mouse low-level hooks, overlay windows per monitor, display-awake, and the lock process's message loop. Exposes a small safe interface that `session.rs` drives.
 - `src/config.rs`: settings (duration, combo, language) as a TOML file beside the exe if writable, otherwise in `%APPDATA%\InputPause`.
 - `src/i18n.rs`: English and Turkish strings.
@@ -114,7 +103,7 @@ Known members of this list:
 
 - **The lock must run in a process without eframe.** With hooks on eframe's UI thread the keyboard hook saw no key at all. On a dedicated thread in the same process it saw the Win key and returned "swallow", yet Start still opened, with or without AutoHotkey's `vkE8` mask key. In a child process that never starts eframe, Win, Alt+Tab and clicks were all blocked with no mask key. The likely mechanism, documented in LoomDesktop's source, is that Windows skips a process's low-level keyboard hook when the same process registers keyboard Raw Input and owns the foreground window, and winit registers it; the spike did not isolate that cause from the rest of eframe.
 - **Hooks live on a dedicated thread that only pumps messages**, the pattern padlock uses, because Windows passes events on and silently drops a hook whose thread answers too late.
-- **Ordinary touchpad clicks carry no touch marker**, so the ring accepts them. The marker on touch-screen clicks is unmeasured here.
+- **Ordinary touchpad clicks carry no touch marker**, so the unlock button accepts them. The marker on touch-screen clicks is unmeasured here.
 - **The exe is about 9 MB** with eframe and the size-optimised release profile.
 
 ## Repository

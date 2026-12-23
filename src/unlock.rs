@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use crate::combo::Combo;
 
-const RING_HOLD: Duration = Duration::from_secs(3);
+const BUTTON_HOLD: Duration = Duration::from_secs(3);
 const COMBO_HOLD: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -19,13 +19,13 @@ pub enum PointerEvent {
     Up,
 }
 
-/// Early unlock by holding the left button on the ring.
+/// Early unlock by holding the left button on the button.
 #[derive(Default)]
-pub struct RingHold {
+pub struct ButtonHold {
     since: Option<Instant>,
 }
 
-impl RingHold {
+impl ButtonHold {
     pub fn pointer(&mut self, event: PointerEvent, now: Instant) {
         match event {
             PointerEvent::Down { inside: true, synthesized: false } => self.since = Some(now),
@@ -34,13 +34,13 @@ impl RingHold {
         }
     }
 
-    /// From 0.0 to 1.0, for drawing the ring.
+    /// From 0.0 to 1.0, for drawing the button.
     pub fn progress(&self, now: Instant) -> f32 {
-        (held_for(self.since, now).as_secs_f32() / RING_HOLD.as_secs_f32()).min(1.0)
+        (held_for(self.since, now).as_secs_f32() / BUTTON_HOLD.as_secs_f32()).min(1.0)
     }
 
     pub fn complete(&self, now: Instant) -> bool {
-        held_for(self.since, now) >= RING_HOLD
+        held_for(self.since, now) >= BUTTON_HOLD
     }
 }
 
@@ -84,13 +84,13 @@ mod tests {
         Duration::from_millis(count)
     }
 
-    fn ring(events: &[(u64, PointerEvent)]) -> (RingHold, Instant) {
+    fn button(events: &[(u64, PointerEvent)]) -> (ButtonHold, Instant) {
         let start = Instant::now();
-        let mut ring = RingHold::default();
+        let mut button = ButtonHold::default();
         for (at, event) in events {
-            ring.pointer(*event, start + millis(*at));
+            button.pointer(*event, start + millis(*at));
         }
-        (ring, start)
+        (button, start)
     }
 
     fn combo(events: &[(u64, &[u16])]) -> (ComboHold, Instant) {
@@ -103,28 +103,28 @@ mod tests {
     }
 
     #[test]
-    fn ring_hold_3s_completes() {
-        let (ring, start) = ring(&[(0, PRESS), (1500, PointerEvent::Move { inside: true })]);
-        assert!(!ring.complete(start + millis(2999)));
-        assert!(ring.complete(start + millis(3000)));
-        assert_eq!(ring.progress(start + millis(1500)), 0.5);
-        assert_eq!(ring.progress(start + millis(9000)), 1.0);
+    fn button_hold_3s_completes() {
+        let (button, start) = button(&[(0, PRESS), (1500, PointerEvent::Move { inside: true })]);
+        assert!(!button.complete(start + millis(2999)));
+        assert!(button.complete(start + millis(3000)));
+        assert_eq!(button.progress(start + millis(1500)), 0.5);
+        assert_eq!(button.progress(start + millis(9000)), 1.0);
     }
 
     #[test]
-    fn ring_release_or_leaving_cancels() {
+    fn button_release_or_leaving_cancels() {
         for event in [PointerEvent::Up, PointerEvent::Move { inside: false }] {
-            let (ring, start) = ring(&[(0, PRESS), (2000, event), (2100, PointerEvent::Move { inside: true })]);
-            assert!(!ring.complete(start + millis(9000)), "{event:?}");
-            assert_eq!(ring.progress(start + millis(9000)), 0.0);
+            let (button, start) = button(&[(0, PRESS), (2000, event), (2100, PointerEvent::Move { inside: true })]);
+            assert!(!button.complete(start + millis(9000)), "{event:?}");
+            assert_eq!(button.progress(start + millis(9000)), 0.0);
         }
     }
 
     #[test]
-    fn ring_ignores_presses_outside_and_from_touch() {
+    fn button_ignores_presses_outside_and_from_touch() {
         for event in [PointerEvent::Down { inside: false, synthesized: false }, PointerEvent::Down { inside: true, synthesized: true }] {
-            let (ring, start) = ring(&[(0, event), (100, PointerEvent::Move { inside: true })]);
-            assert!(!ring.complete(start + millis(9000)), "{event:?}");
+            let (button, start) = button(&[(0, event), (100, PointerEvent::Move { inside: true })]);
+            assert!(!button.complete(start + millis(9000)), "{event:?}");
         }
     }
 

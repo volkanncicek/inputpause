@@ -13,7 +13,7 @@ use super::hooks::{Hooks, InputEvent};
 use super::overlay::Overlays;
 use crate::cli::LockArgs;
 use crate::session::{Phase, Session};
-use crate::unlock::{ComboHold, RingHold};
+use crate::unlock::{ButtonHold, ComboHold};
 
 /// The whole life of the lock process: returns once input is back.
 pub fn run(args: LockArgs) -> Result<()> {
@@ -33,7 +33,7 @@ pub fn run(args: LockArgs) -> Result<()> {
     unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED) };
     let (sink, events) = channel();
     let hooks = Hooks::install(sink)?;
-    hooks.set_ring_rects(overlays.iter().flat_map(Overlays::ring_rects).collect());
+    hooks.set_unlock_button_rects(overlays.iter().flat_map(Overlays::unlock_button_rects).collect());
     // SAFETY: takes no pointers; there is no callback.
     if unsafe { SetTimer(None, 0, 50, None) } == 0 {
         return Err(Error::from_thread());
@@ -41,7 +41,7 @@ pub fn run(args: LockArgs) -> Result<()> {
     // Gestures are extra protection: a lock without them is still worth having.
     let mut gestures = GestureBlock::start().inspect_err(|error| eprintln!("touchpad gestures stay on: {error}")).ok();
 
-    let mut ring = RingHold::default();
+    let mut button = ButtonHold::default();
     let mut combo = ComboHold::new(args.combo);
     let mut released = false;
 
@@ -60,11 +60,11 @@ pub fn run(args: LockArgs) -> Result<()> {
         for event in events.try_iter() {
             match event {
                 InputEvent::Keys { held } => combo.keys(&held, now),
-                InputEvent::Pointer(event) => ring.pointer(event, now),
+                InputEvent::Pointer(event) => button.pointer(event, now),
                 InputEvent::CtrlAltDel => session.unlock(now),
             }
         }
-        if ring.complete(now) || combo.complete(now) {
+        if button.complete(now) || combo.complete(now) {
             session.unlock(now);
         }
         session.tick(now, hooks.all_swallowed_released());
@@ -76,9 +76,9 @@ pub fn run(args: LockArgs) -> Result<()> {
             gestures = None;
         }
         if let Some(overlays) = &mut overlays
-            && overlays.update(session.remaining(now), ring.progress(now))?
+            && overlays.update(session.remaining(now), button.progress(now))?
         {
-            hooks.set_ring_rects(overlays.ring_rects());
+            hooks.set_unlock_button_rects(overlays.unlock_button_rects());
         }
         if session.phase() == Phase::Done {
             let unreleased = hooks.unreleased();

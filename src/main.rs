@@ -9,6 +9,7 @@ mod keys;
 mod lock_client;
 mod platform;
 mod session;
+mod theme;
 mod unlock;
 
 use cli::Mode;

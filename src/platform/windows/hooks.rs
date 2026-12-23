@@ -29,7 +29,7 @@ struct State {
     blocking: bool,
     keys: KeyTracker,
     buttons: KeyTracker,
-    ring_rects: Vec<RECT>,
+    unlock_button_rects: Vec<RECT>,
     sink: Sender<InputEvent>,
 }
 
@@ -50,7 +50,7 @@ impl Hooks {
             let hooks = InstalledHooks::new();
             // Only now, so that no key-up falls between the snapshot and the hooks. Windows calls them from the message loop below, so they never run without a state.
             let (buttons, keys) = held_keys().into_iter().partition(|key| MOUSE_BUTTONS.contains(key));
-            *STATE.lock().unwrap() = Some(State { blocking: true, keys: KeyTracker::new(keys), buttons: KeyTracker::new(buttons), ring_rects: Vec::new(), sink });
+            *STATE.lock().unwrap() = Some(State { blocking: true, keys: KeyTracker::new(keys), buttons: KeyTracker::new(buttons), unlock_button_rects: Vec::new(), sink });
             // SAFETY: takes no pointers.
             let thread_id = unsafe { GetCurrentThreadId() };
             let _ = ready.send(hooks.as_ref().map(|_| thread_id).map_err(Clone::clone));
@@ -62,9 +62,9 @@ impl Hooks {
         Ok(Self { thread_id, thread: Some(thread) })
     }
 
-    /// Where holding the left button counts as holding the unlock ring, in screen coordinates.
-    pub fn set_ring_rects(&self, rects: Vec<RECT>) {
-        with_state(|state| state.ring_rects = rects);
+    /// Where holding the left button counts as holding the unlock button, in screen coordinates.
+    pub fn set_unlock_button_rects(&self, rects: Vec<RECT>) {
+        with_state(|state| state.unlock_button_rects = rects);
     }
 
     /// Lets input through again, except the rest of any key or button press that began during the lock.
@@ -191,13 +191,13 @@ impl State {
         let x_button = if event.mouseData >> 16 == 1 { 0x05 } else { 0x06 };
         match message {
             WM_MOUSEMOVE => {
-                let _ = self.sink.send(InputEvent::Pointer(PointerEvent::Move { inside: self.on_ring(event.pt) }));
+                let _ = self.sink.send(InputEvent::Pointer(PointerEvent::Move { inside: self.on_unlock_button(event.pt) }));
                 Verdict::Pass
             }
             WM_LBUTTONDOWN => {
                 // Windows marks the clicks it makes out of touch and pen input with this signature.
                 let synthesized = event.dwExtraInfo & 0xFFFF_FF00 == 0xFF51_5700;
-                let _ = self.sink.send(InputEvent::Pointer(PointerEvent::Down { inside: self.on_ring(event.pt), synthesized }));
+                let _ = self.sink.send(InputEvent::Pointer(PointerEvent::Down { inside: self.on_unlock_button(event.pt), synthesized }));
                 self.buttons.down(LEFT_BUTTON)
             }
             WM_LBUTTONUP => {
@@ -215,7 +215,7 @@ impl State {
         }
     }
 
-    fn on_ring(&self, point: POINT) -> bool {
-        self.ring_rects.iter().any(|ring| (ring.left..ring.right).contains(&point.x) && (ring.top..ring.bottom).contains(&point.y))
+    fn on_unlock_button(&self, point: POINT) -> bool {
+        self.unlock_button_rects.iter().any(|button| (button.left..button.right).contains(&point.x) && (button.top..button.bottom).contains(&point.y))
     }
 }

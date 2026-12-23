@@ -40,11 +40,9 @@ impl Language {
 
 /// Every text the user sees. A struct, so the compiler refuses a language with a missing one.
 pub struct Texts {
-    pub tagline: &'static str,
     pub minutes: &'static str,
-    pub minutes_invalid: &'static str,
-    pub pause: &'static str,
-    pub pausing_in: &'static str,
+    pub pause_hint: &'static str,
+    pub hands_off: &'static str,
     pub cancel: &'static str,
     pub settings: &'static str,
     pub save: &'static str,
@@ -54,7 +52,6 @@ pub struct Texts {
     pub lock_failed: &'static str,
     pub lock_killed: &'static str,
     pub save_failed: &'static str,
-    pub remaining: &'static str,
     pub hold: &'static str,
     /// `{combo}` stands for the unlock combo.
     pub unlock_hint: &'static str,
@@ -67,11 +64,9 @@ pub struct Texts {
 }
 
 const ENGLISH: Texts = Texts {
-    tagline: "Pause keyboard, mouse and touchpad while you clean.",
     minutes: "minutes",
-    minutes_invalid: "Enter a whole number from 1 to 10.",
-    pause: "Pause input",
-    pausing_in: "Take your hands off the keyboard",
+    pause_hint: "Press the key to pause",
+    hands_off: "Take your hands off the keyboard",
     cancel: "Cancel",
     settings: "Settings",
     save: "Save",
@@ -81,9 +76,8 @@ const ENGLISH: Texts = Texts {
     lock_failed: "The pause could not start.",
     lock_killed: "The pause stopped responding and was ended.",
     save_failed: "The settings could not be saved.",
-    remaining: "remaining",
-    hold: "Hold",
-    unlock_hint: "To resume early, hold the ring for 3 seconds or {combo} for 2 seconds.",
+    hold: "Hold to resume",
+    unlock_hint: "or hold {combo} for 2 seconds",
     combo_no_modifier: "Add Ctrl, Shift, Alt or Win.",
     combo_no_key: "Add a key besides Ctrl, Shift, Alt and Win.",
     combo_two_keys: "Use only one key besides Ctrl, Shift, Alt and Win.",
@@ -92,11 +86,9 @@ const ENGLISH: Texts = Texts {
 };
 
 const TURKISH: Texts = Texts {
-    tagline: "Temizlik yaparken klavye, fare ve touchpad'i duraklat.",
     minutes: "dakika",
-    minutes_invalid: "1 ile 10 arasında bir tam sayı yaz.",
-    pause: "Duraklat",
-    pausing_in: "Ellerini klavyeden çek",
+    pause_hint: "Duraklatmak için tuşa bas",
+    hands_off: "Ellerini klavyeden çek",
     cancel: "Vazgeç",
     settings: "Ayarlar",
     save: "Kaydet",
@@ -106,9 +98,8 @@ const TURKISH: Texts = Texts {
     lock_failed: "Duraklatma başlatılamadı.",
     lock_killed: "Duraklatma yanıt vermedi, sonlandırıldı.",
     save_failed: "Ayarlar kaydedilemedi.",
-    remaining: "kaldı",
-    hold: "Basılı tut",
-    unlock_hint: "Erken devam etmek için halkayı 3 saniye ya da {combo} tuşlarını 2 saniye basılı tut.",
+    hold: "Açmak için basılı tut",
+    unlock_hint: "ya da {combo} tuşlarını 2 saniye basılı tut",
     combo_no_modifier: "Ctrl, Shift, Alt ya da Win ekle.",
     combo_no_key: "Ctrl, Shift, Alt ve Win dışında bir tuş ekle.",
     combo_two_keys: "Ctrl, Shift, Alt ve Win dışında tek bir tuş kullan.",
