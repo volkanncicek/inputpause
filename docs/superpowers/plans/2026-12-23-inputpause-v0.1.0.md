@@ -45,7 +45,7 @@ Findings are in the spec under "Spike findings"; the code was throwaway and is d
 - Modify: `AGENTS.md` (rewrite for the Rust app: run, test, build, layout, the critical rules kept from the old file)
 
 **Interfaces:**
-- Produces: `enum Mode { App, Lock(LockArgs) }`, `struct LockArgs { seconds: u64, combo: String, language: String }` and `fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Mode, String>` in `src/cli.rs`. The lock form is `--lock <seconds> --combo <combo> --language <en|tr>`; combo defaults to `Ctrl+Shift+U` and language to `en`.
+- Produces: `enum Mode { App, Lock(LockArgs) }`, `struct LockArgs { seconds: u64, combo: Combo, language: Language }` (Task 2's types) and `fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Mode, String>` in `src/cli.rs`. The lock form is `--lock <seconds> --combo <combo> --language <en|tr>`; combo defaults to `Ctrl+Shift+U` and language to `en`.
 
 - [x] **Step 1: `cargo init --vcs none --name inputpause`, then `cargo add eframe`. Later tasks add each crate, and each `windows` feature, when they first use it. Release profile: `lto = true`, `codegen-units = 1`, `strip = true`, `opt-level = "z"`; `#![windows_subsystem = "windows"]` in `main.rs`.**
 
@@ -57,22 +57,14 @@ Findings are in the spec under "Spike findings"; the code was throwaway and is d
 
 - [x] **Step 5: Rewrite `AGENTS.md`; commit `Cargo.toml Cargo.lock src AGENTS.md` as "Add the Rust crate skeleton and command-line parsing".**
 
-### Task 2: Settings and unlock combo
+### Task 2: Settings and unlock combo (done)
 
-**Files:**
-- Create: `src/config.rs`, `src/combo.rs`, `src/i18n.rs` (only `#[derive(Serialize, Deserialize)] enum Language { English, Turkish }` for now; Task 6 adds the strings)
+**Files:** `src/config.rs`, `src/combo.rs`, `src/i18n.rs` (only `Language` for now; Task 6 adds the strings)
 
 **Interfaces:**
-- Produces: `struct Combo { modifiers: Modifiers, key: u16 }` (virtual-key code), `struct Modifiers { ctrl: bool, shift: bool, alt: bool, win: bool }`, `fn Combo::parse(s: &str) -> Result<Combo, ComboError>`, `impl Display for Combo` (prints `Ctrl+Shift+U`), `fn Combo::modifier_vks(&self) -> Vec<u16>` (both left and right codes per modifier).
-- Produces: `struct Settings { duration_minutes: u8, combo: Combo, language: Option<Language> }` with `Default` (2 minutes, `Ctrl+Shift+U`, `None` = follow system), `fn load() -> Settings` (never fails: any read or parse error yields `Default`), `fn save(&Settings) -> std::io::Result<()>`, `fn config_paths() -> [PathBuf; 2]` (beside the exe, then `%APPDATA%\InputPause\inputpause.toml`).
-
-- [ ] **Step 1: Failing tests in `combo.rs`:** `parses_default` (`"ctrl+shift+u"` → ctrl, shift, key `0x55`), `case_and_spaces_ignored` (`" Ctrl + Shift + U "`), `rejects_no_modifier` (`"u"`), `rejects_only_modifiers` (`"ctrl+shift"`), `rejects_two_keys` (`"ctrl+a+b"`), `rejects_unknown_name` (`"ctrl+foo"`), `display_roundtrip` (`Combo::parse(&c.to_string()) == Ok(c)`). Supported key names: `a`–`z`, `0`–`9`, `f1`–`f12`, `space`, `enter`, `esc`, `backspace`, `tab`.
-
-- [ ] **Step 2: Failing tests in `config.rs`** using a temp dir passed to an inner `load_from(&Path)` / `save_to(&Path)`: `missing_file_gives_default`, `garbage_file_gives_default` (`"not = [toml"`), `bad_combo_gives_default_combo_keeps_rest`, `duration_clamped` (stored `0` → `1`, stored `99` → `10`), `save_then_load_roundtrip`. `save` tries the first path of `config_paths()` and falls back to the second when the write fails.
-
-- [ ] **Step 3: Run `cargo test` → FAIL; implement; run → PASS.**
-
-- [ ] **Step 4: Commit `src/combo.rs src/config.rs src/i18n.rs src/main.rs Cargo.toml Cargo.lock` as "Add settings storage and unlock-combo parsing".**
+- Produces in `combo.rs`: `struct Combo { modifiers: Modifiers, key: u16 }` (virtual-key code), `struct Modifiers { ctrl, shift, alt, win: bool }`, `"ctrl+shift+u".parse::<Combo>() -> Result<Combo, ComboError>`, `Display` (prints `Ctrl+Shift+U`), `Default` (`Ctrl+Shift+U`).
+- Produces in `config.rs`: `struct Settings { duration_minutes: u8, combo: Combo, language: Option<Language> }` with `Default` (2 minutes, default combo, `None` = follow system), `fn load() -> Settings` (never fails), `fn save(&Settings) -> io::Result<()>`. The file is beside the exe, or in `%APPDATA%\InputPause` when that folder is not writable; the newer file is read.
+- Produces in `i18n.rs`: `enum Language { English, Turkish }` with `from_code` and `code`.
 
 ### Task 3: Lock session state machine
 
@@ -94,7 +86,8 @@ Findings are in the spec under "Spike findings"; the code was throwaway and is d
 - Create: `src/unlock.rs`, `src/keys.rs`
 
 **Interfaces:**
-- Consumes: `Combo`, `Combo::modifier_vks` (Task 2).
+- Consumes: `Combo` (Task 2).
+- Produces in `combo.rs`: `fn Combo::held_alone(&self, held: &HashSet<u16>) -> bool`, true when every key of the combo is down and nothing else is; the left and right code of a modifier both satisfy it.
 - Produces in `unlock.rs`: `struct RingHold` with `fn pointer(&mut self, ev: PointerEvent, now: Instant)` and `fn complete(&self, now: Instant) -> bool` (3 s); `enum PointerEvent { Down { inside: bool, synthesized: bool }, Up, Move { inside: bool } }`. `struct ComboHold` with `fn new(combo: Combo) -> Self`, `fn key(&mut self, held: &HashSet<u16>, now: Instant)` and `fn complete(&self, now: Instant) -> bool` (2 s).
 - Produces in `keys.rs`: `struct KeyTracker` with `fn new(already_held: HashSet<u16>) -> Self` (starts swallowing at once), `fn down(&mut self, vk: u16) -> Verdict`, `fn up(&mut self, vk: u16) -> Verdict`, `fn held(&self) -> &HashSet<u16>`, `fn stop_swallowing(&mut self)`, `fn all_swallowed_released(&self) -> bool`; `enum Verdict { Swallow, Pass }`. While swallowing, every key-down is swallowed; a key that was not already held is remembered, and a key-up is swallowed only for remembered keys. An already-held key auto-repeats, so its repeats must not make it remembered: its key-up has to reach the other apps, which saw its key-down. After `stop_swallowing`, remembered keys' key-ups are still swallowed until released.
 
@@ -175,7 +168,7 @@ One borderless `WS_EX_TOPMOST | WS_EX_TOOLWINDOW` popup per monitor from `EnumDi
 - Modify: `src/main.rs`
 
 **Interfaces:**
-- Consumes: everything above.
+- Consumes: everything above. Remove the `#[allow(dead_code)]` on `mod config` in `main.rs`.
 
 Main window per the spec's sketch: title, one-line description, 1 / 2 / 5 minute buttons, a custom minutes field (accepts whole numbers 1 to 10 only; Pause is disabled while it holds anything else), "Pause input" button, Settings. Pressing Pause: the window shows "Locking in 3..." with Cancel (Esc too); when the countdown ends, `LockClient::start`. While a lock runs the window stays open behind the overlays, repaints every 250 ms and calls `LockClient::poll`; hiding it is unnecessary and risks eframe no longer repainting, which would stop the watchdog. On `Finished` it returns to normal; on `Failed` or `Killed` it says so in one line. Closing the window during a lock is not possible, since input is blocked. Settings view: combo field (validated with `Combo::parse`, error shown inline), language (System / English / Türkçe), Save calls `config::save` and shows an error if both paths fail.
 

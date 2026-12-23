@@ -1,3 +1,6 @@
+use crate::combo::{Combo, ComboError};
+use crate::i18n::Language;
+
 #[derive(Debug, PartialEq)]
 pub enum Mode {
     App,
@@ -7,8 +10,8 @@ pub enum Mode {
 #[derive(Debug, PartialEq)]
 pub struct LockArgs {
     pub seconds: u64,
-    pub combo: String,
-    pub language: String,
+    pub combo: Combo,
+    pub language: Language,
 }
 
 pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Mode, String> {
@@ -21,8 +24,8 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Mode, Strin
         let mut value = || args.next().ok_or(format!("{flag} needs a value"));
         match flag.as_str() {
             "--lock" => seconds = Some(parse_seconds(&value()?)?),
-            "--combo" => combo = Some(value()?),
-            "--language" => language = Some(parse_language(value()?)?),
+            "--combo" => combo = Some(value()?.parse().map_err(|error: ComboError| error.to_string())?),
+            "--language" => language = Some(parse_language(&value()?)?),
             _ => return Err(format!("unknown argument: {flag}")),
         }
     }
@@ -30,8 +33,8 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Mode, Strin
     match seconds {
         Some(seconds) => Ok(Mode::Lock(LockArgs {
             seconds,
-            combo: combo.unwrap_or("Ctrl+Shift+U".into()),
-            language: language.unwrap_or("en".into()),
+            combo: combo.unwrap_or_default(),
+            language: language.unwrap_or(Language::English),
         })),
         None if combo.is_some() || language.is_some() => Err("--combo and --language only work with --lock".into()),
         None => Ok(Mode::App),
@@ -45,11 +48,8 @@ fn parse_seconds(text: &str) -> Result<u64, String> {
     }
 }
 
-fn parse_language(text: String) -> Result<String, String> {
-    match text.as_str() {
-        "en" | "tr" => Ok(text),
-        _ => Err(format!("--language takes en or tr, not {text}")),
-    }
+fn parse_language(code: &str) -> Result<Language, String> {
+    Language::from_code(code).ok_or(format!("--language takes en or tr, not {code}"))
 }
 
 #[cfg(test)]
@@ -60,8 +60,8 @@ mod tests {
         parse_args(args.iter().map(|arg| arg.to_string()))
     }
 
-    fn lock(seconds: u64, combo: &str, language: &str) -> Result<Mode, String> {
-        Ok(Mode::Lock(LockArgs { seconds, combo: combo.into(), language: language.into() }))
+    fn lock(seconds: u64, combo: &str, language: Language) -> Result<Mode, String> {
+        Ok(Mode::Lock(LockArgs { seconds, combo: combo.parse().unwrap(), language }))
     }
 
     #[test]
@@ -71,12 +71,12 @@ mod tests {
 
     #[test]
     fn lock_with_all_args() {
-        assert_eq!(parse(&["x", "--lock", "120", "--combo", "Ctrl+Alt+P", "--language", "tr"]), lock(120, "Ctrl+Alt+P", "tr"));
+        assert_eq!(parse(&["x", "--lock", "120", "--combo", "Ctrl+Alt+P", "--language", "tr"]), lock(120, "Ctrl+Alt+P", Language::Turkish));
     }
 
     #[test]
     fn lock_uses_defaults() {
-        assert_eq!(parse(&["x", "--lock", "60"]), lock(60, "Ctrl+Shift+U", "en"));
+        assert_eq!(parse(&["x", "--lock", "60"]), lock(60, "Ctrl+Shift+U", Language::English));
     }
 
     #[test]
@@ -94,6 +94,11 @@ mod tests {
     #[test]
     fn lock_options_without_lock_are_error() {
         assert!(parse(&["x", "--language", "tr"]).unwrap_err().contains("--lock"));
+    }
+
+    #[test]
+    fn bad_combo_is_error() {
+        assert!(parse(&["x", "--lock", "60", "--combo", "ctrl+foo"]).unwrap_err().contains("foo"));
     }
 
     #[test]

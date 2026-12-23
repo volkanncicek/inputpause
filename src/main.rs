@@ -1,6 +1,10 @@
 #![windows_subsystem = "windows"]
 
 mod cli;
+mod combo;
+#[allow(dead_code)]
+mod config;
+mod i18n;
 
 use cli::Mode;
 use eframe::egui;
@@ -16,7 +20,7 @@ impl eframe::App for App {
 fn main() -> eframe::Result {
     match cli::parse_args(std::env::args()) {
         Ok(Mode::App) => eframe::run_native("InputPause", eframe::NativeOptions::default(), Box::new(|_cc| Ok(Box::new(App)))),
-        Ok(Mode::Lock(args)) => todo!("lock process: {} s, {}, {}", args.seconds, args.combo, args.language),
+        Ok(Mode::Lock(args)) => todo!("lock process: {} s, {}, {}", args.seconds, args.combo, args.language.code()),
         Err(message) => {
             eprintln!("{message}");
             std::process::exit(2);

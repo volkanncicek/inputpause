@@ -5,9 +5,13 @@ edition = "2024"
 
 [dependencies]
 eframe = "0.38.1"
+toml = "1.2.3"
 
 [profile.release]
 lto = true
 codegen-units = 1
 strip = true
 opt-level = "z"
+
+[dev-dependencies]
+tempfile = "3.27.0"
