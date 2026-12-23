@@ -20,6 +20,11 @@ pub fn run(args: LockArgs) -> Result<()> {
     // SAFETY: takes no pointers. Without it Windows scales our window sizes, and the hook's mouse positions no longer match them.
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)? };
 
+    // No line means the main window is gone or the user cancelled.
+    if args.wait && !matches!(std::io::stdin().read_line(&mut String::new()), Ok(1..)) {
+        return Ok(());
+    }
+
     let duration = Duration::from_secs(args.seconds);
     end_process_after(duration + Duration::from_secs(10));
     let mut session = Session::start(duration, Instant::now());

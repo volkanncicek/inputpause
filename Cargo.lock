@@ -1555,6 +1555,7 @@ name = "inputpause"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "sys-locale",
  "tempfile",
  "toml",
  "windows 0.101.0",

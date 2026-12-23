@@ -1,4 +1,5 @@
-use std::process::{Child, Command};
+use std::io::Write;
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use std::{env, io};
 
@@ -15,17 +16,34 @@ pub enum LockEnd {
     Killed,
 }
 
-/// The main window's side of a lock: starts the lock process and kills it if it overruns.
+/// The main window's side of a lock: starts the lock process and kills it if it overruns. Dropping it before `begin` cancels the lock.
 pub struct LockClient {
     process: Child,
-    started: Instant,
     duration: Duration,
+    locked_since: Option<Instant>,
 }
 
 impl LockClient {
-    pub fn start(duration: Duration, combo: Combo, language: Language) -> io::Result<Self> {
-        let process = Command::new(env::current_exe()?).args(["--lock", &duration.as_secs().to_string()]).args(["--combo", &combo.to_string()]).args(["--language", language.code()]).spawn()?;
-        Ok(Self { process, started: Instant::now(), duration })
+    /// Starts the process, which then waits for `begin`.
+    pub fn prepare(duration: Duration, combo: Combo, language: Language) -> io::Result<Self> {
+        let process = Command::new(env::current_exe()?)
+            .args(["--lock", &duration.as_secs().to_string(), "--wait"])
+            .args(["--combo", &combo.to_string()])
+            .args(["--language", language.code()])
+            .stdin(Stdio::piped())
+            .spawn()?;
+        Ok(Self { process, duration, locked_since: None })
+    }
+
+    pub fn process_id(&self) -> u32 {
+        self.process.id()
+    }
+
+    pub fn begin(&mut self, now: Instant) -> io::Result<()> {
+        let pipe = self.process.stdin.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
+        pipe.write_all(b"\n")?;
+        self.locked_since = Some(now);
+        Ok(())
     }
 
     /// `None` while the lock runs. Call it regularly: this is the watchdog.
@@ -33,7 +51,7 @@ impl LockClient {
         match self.process.try_wait() {
             Ok(Some(status)) if status.success() => Some(LockEnd::Finished),
             Ok(Some(_)) => Some(LockEnd::Failed),
-            Ok(None) | Err(_) if overdue(self.started, self.duration, now) => {
+            Ok(None) | Err(_) if self.locked_since.is_some_and(|since| overdue(since, self.duration, now)) => {
                 let _ = self.process.kill();
                 Some(LockEnd::Killed)
             }

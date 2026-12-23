@@ -2,6 +2,8 @@ use std::collections::HashSet;
 use std::fmt;
 use std::str::FromStr;
 
+use crate::i18n::Language;
+
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Modifiers {
     pub ctrl: bool,
@@ -85,15 +87,10 @@ impl fmt::Display for Combo {
     }
 }
 
+/// For the command line, which speaks English. The settings window uses the user's language.
 impl fmt::Display for ComboError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            Self::NoModifier => write!(f, "the combo needs Ctrl, Shift, Alt or Win"),
-            Self::NoKey => write!(f, "the combo needs a key besides Ctrl, Shift, Alt and Win"),
-            Self::TwoKeys => write!(f, "the combo takes only one key besides Ctrl, Shift, Alt and Win"),
-            Self::WinL => write!(f, "Windows keeps Win+L for itself"),
-            Self::UnknownKey(name) => write!(f, "unknown key: {name}"),
-        }
+        write!(f, "{}", Language::English.texts().combo_error(self))
     }
 }
 

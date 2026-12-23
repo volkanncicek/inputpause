@@ -12,6 +12,8 @@ pub struct LockArgs {
     pub seconds: u64,
     pub combo: Combo,
     pub language: Language,
+    /// Get ready, but lock only once a line arrives on standard input.
+    pub wait: bool,
 }
 
 pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Mode, String> {
@@ -19,6 +21,7 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Mode, Strin
     let mut seconds = None;
     let mut combo = None;
     let mut language = None;
+    let mut wait = false;
 
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or(format!("{flag} needs a value"));
@@ -26,13 +29,14 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Mode, Strin
             "--lock" => seconds = Some(parse_seconds(&value()?)?),
             "--combo" => combo = Some(value()?.parse().map_err(|error: ComboError| error.to_string())?),
             "--language" => language = Some(parse_language(&value()?)?),
+            "--wait" => wait = true,
             _ => return Err(format!("unknown argument: {flag}")),
         }
     }
 
     match seconds {
-        Some(seconds) => Ok(Mode::Lock(LockArgs { seconds, combo: combo.unwrap_or_default(), language: language.unwrap_or(Language::English) })),
-        None if combo.is_some() || language.is_some() => Err("--combo and --language only work with --lock".into()),
+        Some(seconds) => Ok(Mode::Lock(LockArgs { seconds, combo: combo.unwrap_or_default(), language: language.unwrap_or(Language::English), wait })),
+        None if combo.is_some() || language.is_some() || wait => Err("--combo, --language and --wait only work with --lock".into()),
         None => Ok(Mode::App),
     }
 }
@@ -57,7 +61,7 @@ mod tests {
     }
 
     fn lock(seconds: u64, combo: &str, language: Language) -> Result<Mode, String> {
-        Ok(Mode::Lock(LockArgs { seconds, combo: combo.parse().unwrap(), language }))
+        Ok(Mode::Lock(LockArgs { seconds, combo: combo.parse().unwrap(), language, wait: false }))
     }
 
     #[test]
@@ -73,6 +77,12 @@ mod tests {
     #[test]
     fn lock_uses_defaults() {
         assert_eq!(parse(&["x", "--lock", "60"]), lock(60, "Ctrl+Shift+U", Language::English));
+    }
+
+    #[test]
+    fn wait_needs_lock() {
+        assert!(matches!(parse(&["x", "--lock", "60", "--wait"]), Ok(Mode::Lock(LockArgs { wait: true, .. }))));
+        assert!(parse(&["x", "--wait"]).unwrap_err().contains("--lock"));
     }
 
     #[test]
