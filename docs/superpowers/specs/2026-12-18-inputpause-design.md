@@ -106,8 +106,8 @@ Known members of this list:
 - **Win+L** locks the session; Windows handles it before any hook. Harmless: the user signs back in, and the lock times out behind it.
 - **Firmware Fn keys** (some brightness, airplane-mode, keyboard-backlight keys).
 - **Elevated windows and UAC prompts.** A non-elevated hook cannot see input aimed at a higher-integrity window, and the secure desktop sits above every overlay. The overlay is brought to the foreground when the lock starts, which covers the usual case; the remaining gap is documented, because the only fix (`uiAccess`) needs a signed, installed, elevated build. (Agent's call, consistent with the no-admin, no-installer goals.)
-- **Touchpad three- and four-finger gestures** (task view, desktop switch). Measured: they get through. Windows offers only a persistent per-user setting to turn them off, which the anti-goals rule out.
-- **Touch-screen edge swipes** are unmeasured, because the development machine showed no touch input; check on a touch device before claiming either way.
+- **Touchpad three- and four-finger gestures on Windows versions without `TouchpadGesturesController`.** Where `TouchpadGesturesController::IsSupported()` is true, the lock process registers for these gestures and ignores them: Windows routes them to the foreground process instead of its own handler, and nothing persists after the process ends. Without that API they get through, as measured in the spike. See https://learn.microsoft.com/en-us/windows/win32/input-precisiontouchpad/touchpadgesturescontroller.
+- **Touch-screen edge swipes.** Unmeasured, because the development machine showed no touch input; Numb documents that an overlay does not stop them.
 
 ## Spike findings (2026-12-23, Windows 11 25H2)
 
