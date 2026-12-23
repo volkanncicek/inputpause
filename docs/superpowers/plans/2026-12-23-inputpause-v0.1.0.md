@@ -174,10 +174,16 @@ Main window per the spec's sketch: title, one-line description, 1 / 2 / 5 minute
 
 **Files:**
 - Create: `README.md`
-- Modify: `assets/` (keep `app_icon.ico` as the exe icon via a `build.rs` with the `winresource` crate if the icon still fits; delete the other old images), `REFERENCES.md` (add the tools studied in the design)
+- `assets/icon.png` and `assets/icon.ico` are drawn for this app (done)
 
 - [ ] **Step 1: Write `README.md`: what it is ("pause your keyboard, mouse and touch input while you clean your computer"), download and run, how to resume early, the Known limits list from the spec, how it keeps input safe (the six paths, briefly), build from source (`cargo build --release`), licence. The exe size comes from the release build, not from memory.**
 
 - [ ] **Step 2: `cargo build --release`; run the release exe once through a 1-minute lock with the owner.**
 
 - [ ] **Step 3: Commit as "Add the README and exe icon". Creating the GitHub repo, the tag workflow with attestation and the `v0.1.0` tag follow the `repo-standard` item in `BACKLOG.md`.**
+
+### Task 10: Code pass before the release
+
+- [ ] **Step 1: With everything working and tested, read the whole code once as one piece: names, module boundaries, duplicated logic, comments that no longer hold, idioms the current Rust edition does better. Change only what reads better; behaviour stays, and the tests prove it.**
+
+- [ ] **Step 2: Independent review of the whole branch by a fresh subagent; fix what it confirms.**

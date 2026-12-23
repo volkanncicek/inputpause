@@ -12,7 +12,8 @@ use crate::platform::windows::allow_foreground;
 const COUNTDOWN: Duration = Duration::from_secs(3);
 
 pub fn run() -> eframe::Result {
-    let viewport = egui::ViewportBuilder::default().with_inner_size([400.0, 330.0]).with_resizable(false).with_maximize_button(false);
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("the icon is part of the exe");
+    let viewport = egui::ViewportBuilder::default().with_icon(icon).with_inner_size([400.0, 330.0]).with_resizable(false).with_maximize_button(false);
     let options = eframe::NativeOptions { viewport, centered: true, ..Default::default() };
     eframe::run_native("InputPause", options, Box::new(|_cc| Ok(Box::new(App::new(config::load())))))
 }

@@ -4,7 +4,7 @@
 
 InputPause is a free, open-source Windows utility that pauses keyboard, mouse, touchpad and touch-screen input for a few minutes so a laptop or desktop can be wiped clean while it is switched on. It is the vendor-neutral equivalent of HP Easy Clean, which only runs on HP hardware.
 
-The previous incarnation of this repo (a Python/PyInstaller app called Input Lock) was discarded. Its lesson, and the lesson of the most-downloaded open-source tool in this space (Axorax/keylock, Python, whose open issues are "emergency exit not working", "flagged by Malwarebytes / VirusTotal", "media keys still work" and "add a timer"), is that the product lives or dies on one property: **input always comes back**.
+The most-downloaded open-source tool in this space (Axorax/keylock) has open issues titled "emergency exit not working", "flagged by Malwarebytes / VirusTotal", "media keys still work" and "add a timer". The lesson: the product lives or dies on one property, **input always comes back**.
 
 A second goal is that the codebase is a vehicle for learning Rust: the owner reads and reviews, the agent writes, so the code should favour idiomatic, explainable Rust over cleverness, and keep `unsafe` Win32 code confined to one small module.
 
@@ -119,7 +119,7 @@ Known members of this list:
 
 ## Repository
 
-The old GitHub repo and its hand-built v0.1.0 release were deleted; this is a fresh start with no history to keep. The first Rust release is tagged `v0.1.0` in a new GitHub repo named `inputpause`. Once the implementation plan is written and before any code, the local folder moves from `input-lock` to `inputpause` with the `ai-sessions` tool so agent history follows it. `AGENTS.md`, `BACKLOG.md` and `README.md` are rewritten for the Rust app as part of this work; `assets/app_icon.ico` is reused if it still fits, the other old assets are dropped.
+The first release is tagged `v0.1.0` in a new GitHub repo named `inputpause`.
 
 ## Left to the builder
 
