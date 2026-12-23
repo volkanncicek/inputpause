@@ -5,6 +5,8 @@ mod combo;
 #[allow(dead_code)]
 mod config;
 mod i18n;
+#[allow(dead_code)]
+mod session;
 
 use cli::Mode;
 use eframe::egui;

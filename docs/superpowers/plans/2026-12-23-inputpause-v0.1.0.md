@@ -72,13 +72,13 @@ Findings are in the spec under "Spike findings"; the code was throwaway and is d
 - Create: `src/session.rs`
 
 **Interfaces:**
-- Produces: `enum Phase { Locked { deadline: Instant }, Releasing { since: Instant }, Done }`, `struct Session` with `fn start(duration: Duration, now: Instant) -> Self` (enters `Locked`), `fn phase(&self) -> &Phase`, `fn unlock(&mut self, now: Instant)` (`Locked` → `Releasing`), `fn tick(&mut self, now: Instant, all_keys_released: bool)` (`Locked` past its deadline → `Releasing`; `Releasing` → `Done` once all keys are released or 5 seconds have passed), `fn remaining(&self, now: Instant) -> Duration`. Time is always passed in, never read inside, so tests are deterministic. The 3-second pre-lock countdown belongs to the main window (Task 8), before the lock process exists.
+- Produces: `enum Phase { Locked { deadline: Instant }, Releasing { since: Instant }, Done }`, `struct Session` with `fn start(duration: Duration, now: Instant) -> Self` (enters `Locked`), `fn phase(&self) -> Phase`, `fn unlock(&mut self, now: Instant)` (`Locked` → `Releasing`), `fn tick(&mut self, now: Instant, all_keys_released: bool)` (`Locked` past its deadline → `Releasing`; `Releasing` → `Done` once all keys are released or 5 seconds have passed), `fn remaining(&self, now: Instant) -> Duration`. Time is always passed in, never read inside, so tests are deterministic. The 3-second pre-lock countdown belongs to the main window (Task 8), before the lock process exists.
 
-- [ ] **Step 1: Failing tests:** `starts_locked_with_deadline`, `tick_before_deadline_stays_locked`, `tick_past_deadline_releases`, `tick_long_after_deadline_releases_at_once` (now = deadline + 1 hour, the sleep/resume case), `unlock_releases_early`, `unlock_while_releasing_keeps_original_since`, `releasing_waits_for_keys`, `releasing_gives_up_after_5s`, `remaining_counts_down_to_zero`.
+- [x] **Step 1: Failing tests:** `starts_locked_with_deadline`, `tick_before_deadline_stays_locked`, `tick_at_deadline_releases`, `tick_long_after_deadline_releases_at_once` (now = deadline + 1 hour, the sleep/resume case), `unlock_releases_early`, `unlock_while_releasing_keeps_original_since`, `unlock_when_done_stays_done`, `releasing_waits_for_keys`, `releasing_gives_up_after_5s`, `remaining_counts_down_to_zero`.
 
-- [ ] **Step 2: Run `cargo test session` → FAIL; implement; run → PASS.**
+- [x] **Step 2: Run `cargo test session` → FAIL; implement; run → PASS.**
 
-- [ ] **Step 3: Commit `src/session.rs src/main.rs` as "Add the lock session state machine".**
+- [x] **Step 3: Commit `src/session.rs src/main.rs` as "Add the lock session state machine".**
 
 ### Task 4: Unlock detectors and key tracking
 
