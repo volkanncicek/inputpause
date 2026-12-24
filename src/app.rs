@@ -1,9 +1,11 @@
 use std::collections::HashSet;
 use std::io;
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, Color32, FontId, Key, Ui, pos2};
+use eframe::egui_wgpu::WgpuSetup;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::combo::{Combo, ComboError};
@@ -21,7 +23,12 @@ const ESC: u16 = 0x1B;
 pub fn run() -> eframe::Result {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("the icon is part of the exe");
     let viewport = egui::ViewportBuilder::default().with_icon(icon).with_inner_size([WIDTH, HEIGHT]).with_resizable(false).with_maximize_button(false);
-    let options = eframe::NativeOptions { viewport, centered: true, ..Default::default() };
+    let mut options = eframe::NativeOptions { viewport, centered: true, ..Default::default() };
+    if let WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        // By default the graphics memory is claimed in blocks sized for games, far more than one still window needs.
+        let describe = Arc::clone(&setup.device_descriptor);
+        setup.device_descriptor = Arc::new(move |adapter| wgpu::DeviceDescriptor { memory_hints: wgpu::MemoryHints::MemoryUsage, ..describe(adapter) });
+    }
     eframe::run_native(
         "InputPause",
         options,
