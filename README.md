@@ -1,8 +1,8 @@
-<p align="center"><img src="assets/icon.png" width="128" alt="InputPause icon: a white key with a pause sign"></p>
-
 # InputPause
 
 Pause your keyboard, mouse and touchpad for a few minutes, so you can wipe your computer clean while it is on.
+
+![The InputPause window, one big key that says 2 minutes, next to the black screen it shows during a pause](assets/screenshot.png)
 
 Pick 1 to 10 minutes and press the big key. After a three-second countdown the screen turns black, which also makes dust and smudges easy to see, and nothing you press or touch does anything until the time is up.
 
