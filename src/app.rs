@@ -353,6 +353,8 @@ fn set_fonts(ctx: &egui::Context) {
     fonts.font_data.insert("digits".into(), egui::FontData::from_static(DIGITS_FONT).into());
     fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "text".into());
     fonts.families.insert(digits(), vec!["digits".into()]);
+    // Unused, but egui insists on a font for it.
+    fonts.families.entry(FontFamily::Monospace).or_default().insert(0, "text".into());
     ctx.set_fonts(fonts);
 }
 
