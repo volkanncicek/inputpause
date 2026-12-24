@@ -186,4 +186,4 @@ Main window per the spec's sketch: title, one-line description, 1 / 2 / 5 minute
 
 - [x] **Step 1: With everything working and tested, read the whole code once as one piece: names, module boundaries, duplicated logic, comments that no longer hold, idioms the current Rust edition does better. Change only what reads better; behaviour stays, and the tests prove it.**
 
-- [ ] **Step 2: Independent review of the whole branch by a fresh subagent; fix what it confirms.**
+- [x] **Step 2: Independent review of the whole branch by a fresh subagent; fix what it confirms.**

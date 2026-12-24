@@ -25,7 +25,10 @@ pub enum ComboError {
     NoModifier,
     NoKey,
     TwoKeys,
+    /// A name that is not a key, on the command line or in the settings file.
     UnknownKey(String),
+    /// A real key, pressed in Settings, that has no name here.
+    UnsupportedKey,
     /// Windows locks the session on Win+L before any app sees it, so it could never unlock anything.
     WinL,
 }
@@ -39,13 +42,31 @@ impl Default for Combo {
 }
 
 impl Combo {
-    /// True when the combo's keys are down and no other key is. Either side of a modifier counts.
+    /// Reads the combo off the keys that are down. `None` until a key besides Ctrl, Shift, Alt and Win is.
+    ///
+    /// Settings records a new combo with this and the lock recognises it with this, so whatever can be recorded also works.
+    pub fn from_held(held: &HashSet<u16>) -> Option<Result<Self, ComboError>> {
+        let any = |pair: [u16; 2]| pair.iter().any(|key| held.contains(key));
+        let modifiers = Modifiers { ctrl: any(CTRL), shift: any(SHIFT), alt: any(ALT), win: any(WIN) };
+        let mut others = held.iter().filter(|key| ![CTRL, SHIFT, ALT, WIN].iter().any(|pair| pair.contains(key)));
+        let key = *others.next()?;
+        Some(if others.next().is_some() { Err(ComboError::TwoKeys) } else { Self::new(modifiers, key) })
+    }
+
+    fn new(modifiers: Modifiers, key: u16) -> Result<Self, ComboError> {
+        if modifiers == Modifiers::default() {
+            return Err(ComboError::NoModifier);
+        }
+        if modifiers == (Modifiers { win: true, ..Modifiers::default() }) && key == u16::from(b'L') {
+            return Err(ComboError::WinL);
+        }
+        key_name(key).ok_or(ComboError::UnsupportedKey)?;
+        Ok(Self { modifiers, key })
+    }
+
+    /// True when the combo's keys are down and no other key is.
     pub fn held_alone(&self, held: &HashSet<u16>) -> bool {
-        let Modifiers { ctrl, shift, alt, win } = self.modifiers;
-        let modifiers = [(ctrl, CTRL), (shift, SHIFT), (alt, ALT), (win, WIN)];
-        let modifiers_match = modifiers.iter().all(|(wanted, codes)| *wanted == codes.iter().any(|code| held.contains(code)));
-        let mut other_keys = held.iter().filter(|key| !modifiers.iter().any(|(_, codes)| codes.contains(key)));
-        modifiers_match && other_keys.next() == Some(&self.key) && other_keys.next().is_none()
+        Self::from_held(held) == Some(Ok(*self))
     }
 }
 
@@ -68,11 +89,7 @@ impl FromStr for Combo {
         if modifiers == Modifiers::default() {
             return Err(ComboError::NoModifier);
         }
-        let key = key.ok_or(ComboError::NoKey)?;
-        if modifiers == (Modifiers { win: true, ..Modifiers::default() }) && key == u16::from(b'L') {
-            return Err(ComboError::WinL);
-        }
-        Ok(Self { modifiers, key })
+        Self::new(modifiers, key.ok_or(ComboError::NoKey)?)
     }
 }
 
@@ -84,7 +101,7 @@ impl fmt::Display for Combo {
                 write!(f, "{name}+")?;
             }
         }
-        write!(f, "{}", key_name(self.key))
+        write!(f, "{}", key_name(self.key).unwrap_or_default())
     }
 }
 
@@ -107,11 +124,13 @@ fn key_code(name: &str) -> Option<u16> {
     }
 }
 
-fn key_name(code: u16) -> String {
-    match NAMED_KEYS.iter().find(|(_, known)| *known == code) {
-        Some((name, _)) => name.to_string(),
-        None if (0x70..=0x7B).contains(&code) => format!("F{}", code - 0x6F),
-        None => char::from_u32(code.into()).unwrap_or('?').to_string(),
+fn key_name(code: u16) -> Option<String> {
+    if let Some((name, _)) = NAMED_KEYS.iter().find(|(_, known)| *known == code) {
+        return Some(name.to_string());
+    }
+    match code {
+        0x70..=0x7B => Some(format!("F{}", code - 0x6F)),
+        _ => u8::try_from(code).ok().filter(|letter| letter.is_ascii_uppercase() || letter.is_ascii_digit()).map(|letter| char::from(letter).to_string()),
     }
 }
 
@@ -149,6 +168,24 @@ mod tests {
         assert_eq!(Combo::default().to_string(), "Ctrl+Shift+U");
         for text in ["Ctrl+A", "Shift+7", "Alt+F1", "Win+F12", "Ctrl+Shift+Alt+Win+Space", "Ctrl+Esc", "Alt+Enter", "Alt+Tab", "Ctrl+Backspace"] {
             assert_eq!(text.parse::<Combo>().unwrap().to_string(), text);
+        }
+    }
+
+    #[test]
+    fn from_held_waits_for_the_last_key_and_names_what_is_wrong() {
+        let from = |held: &[u16]| Combo::from_held(&held.iter().copied().collect());
+        let (ctrl, shift, right_alt, win) = (CTRL[0], SHIFT[1], ALT[1], WIN[0]);
+        assert_eq!(from(&[]), None);
+        assert_eq!(from(&[ctrl, shift]), None);
+        assert_eq!(from(&[ctrl, shift, 0x55]), Some(Ok(Combo::default())));
+        assert_eq!(from(&[ctrl, right_alt, 0x50]), Some("Ctrl+Alt+P".parse()));
+        assert_eq!(from(&[win, ctrl, 0x55]), Some("Ctrl+Win+U".parse()));
+        assert_eq!(from(&[0x55]), Some(Err(ComboError::NoModifier)));
+        assert_eq!(from(&[ctrl, 0x41, 0x42]), Some(Err(ComboError::TwoKeys)));
+        assert_eq!(from(&[win, 0x4C]), Some(Err(ComboError::WinL)));
+        // Numpad 1, Insert, and the dotted i of a Turkish keyboard.
+        for key in [0x61, 0x2D, 0xDE] {
+            assert_eq!(from(&[ctrl, key]), Some(Err(ComboError::UnsupportedKey)), "{key:#x}");
         }
     }
 }

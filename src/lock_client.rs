@@ -9,11 +9,16 @@ use crate::i18n::Language;
 /// Time past the lock's own length before it counts as hung. The lock process ends itself earlier than this, so it covers only a process that cannot even do that; starting up slowly must not count.
 const MARGIN: Duration = Duration::from_secs(20);
 
+/// The exit code of a lock process that hung and ended itself.
+pub const HUNG: u32 = 3;
+
 #[derive(Debug, PartialEq)]
 pub enum LockEnd {
     Finished,
+    /// It could not start, or broke off.
     Failed,
-    Killed,
+    /// It stopped responding and was ended, by itself or from here.
+    Hung,
 }
 
 /// The main window's side of a lock: starts the lock process and kills it if it overruns. Dropping it before `begin` cancels the lock.
@@ -50,10 +55,11 @@ impl LockClient {
     pub fn poll(&mut self, now: Instant) -> Option<LockEnd> {
         match self.process.try_wait() {
             Ok(Some(status)) if status.success() => Some(LockEnd::Finished),
+            Ok(Some(status)) if status.code() == Some(HUNG as i32) => Some(LockEnd::Hung),
             Ok(Some(_)) => Some(LockEnd::Failed),
             Ok(None) | Err(_) if self.locked_since.is_some_and(|since| overdue(since, self.duration, now)) => {
                 let _ = self.process.kill();
-                Some(LockEnd::Killed)
+                Some(LockEnd::Hung)
             }
             Ok(None) | Err(_) => None,
         }

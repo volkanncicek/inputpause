@@ -12,6 +12,7 @@ use super::gestures::GestureBlock;
 use super::hooks::{Hooks, InputEvent};
 use super::overlay::Overlays;
 use crate::cli::LockArgs;
+use crate::lock_client::HUNG;
 use crate::session::{Phase, Session};
 use crate::unlock::{ButtonHold, ComboHold};
 
@@ -95,6 +96,6 @@ fn end_process_after(limit: Duration) {
     thread::spawn(move || {
         thread::sleep(limit);
         // SAFETY: ends only this process. Unlike std::process::exit it runs no cleanup code that could hang as well.
-        let _ = unsafe { TerminateProcess(GetCurrentProcess(), 3) };
+        let _ = unsafe { TerminateProcess(GetCurrentProcess(), HUNG) };
     });
 }

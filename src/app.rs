@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::io;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -9,12 +10,13 @@ use crate::combo::{Combo, ComboError};
 use crate::config::{self, Settings};
 use crate::i18n::{Language, Texts};
 use crate::lock_client::{LockClient, LockEnd};
-use crate::platform::windows::{allow_foreground, tint_title_bar};
+use crate::platform::windows::{allow_foreground, held_keys, tint_title_bar};
 use crate::theme::{CASE, SOFT};
 use crate::widgets::{HEIGHT, MARGIN, WIDTH, big_key, bottom_button, caption, color, line, set_fonts, small_key, step_button};
 
 /// Time to take the hands off the keyboard, or to change one's mind.
 const COUNTDOWN: Duration = Duration::from_secs(3);
+const ESC: u16 = 0x1B;
 
 pub fn run() -> eframe::Result {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("the icon is part of the exe");
@@ -42,14 +44,20 @@ enum State {
     },
     Locked(LockClient),
     Settings {
-        recording: bool,
+        recording: Option<Recording>,
         error: Option<ComboError>,
     },
 }
 
+/// Settings is waiting for a new combo.
+struct Recording {
+    /// Down since before the recording, as Enter is when it started the recording. These count only once released and pressed again.
+    already_held: HashSet<u16>,
+}
+
 struct App {
     settings: Settings,
-    /// The duration in the settings file, which is written only when a pause starts with another one.
+    /// The duration in the settings file. A new one is written when a pause starts, not at every step on the way to it.
     saved_minutes: u8,
     /// Wheel movement that has not added up to a whole step yet.
     scrolled: f32,
@@ -66,12 +74,17 @@ impl App {
         self.settings.language.unwrap_or_else(Language::of_system)
     }
 
+    fn save(&mut self) -> io::Result<()> {
+        config::save(&self.settings)?;
+        self.saved_minutes = self.settings.duration_minutes;
+        Ok(())
+    }
+
     fn start_countdown(&mut self, now: Instant) {
         self.notice = None;
         if self.saved_minutes != self.settings.duration_minutes {
-            self.saved_minutes = self.settings.duration_minutes;
             // Not worth a message: the lock works, only the next start shows the old duration.
-            let _ = config::save(&self.settings);
+            let _ = self.save();
         }
         // Started now and not after the countdown, because virus scanners can hold up a new process for seconds.
         let (duration, combo, language) = (Duration::from_secs(u64::from(self.settings.duration_minutes) * 60), self.settings.combo, self.language());
@@ -96,7 +109,7 @@ impl App {
                     self.notice = match end {
                         LockEnd::Finished => None,
                         LockEnd::Failed => Some(texts.lock_failed),
-                        LockEnd::Killed => Some(texts.lock_killed),
+                        LockEnd::Hung => Some(texts.lock_hung),
                     };
                     State::Idle
                 }
@@ -137,7 +150,7 @@ impl App {
         caption(ui, self.notice.unwrap_or(texts.pause_hint));
         if bottom_button(ui, texts.settings) {
             self.notice = None;
-            self.state = State::Settings { recording: false, error: None };
+            self.state = State::Settings { recording: None, error: None };
         }
     }
 
@@ -159,25 +172,32 @@ impl App {
         ui.painter().text(pos2(WIDTH - MARGIN, 40.0), Align2::RIGHT_CENTER, env!("CARGO_PKG_VERSION"), FontId::proportional(14.0), color(SOFT));
 
         line(ui, 84.0, texts.combo_label, 16.0, Color32::WHITE);
+        // Before the keys are drawn, which egui also clicks with Enter and Space.
+        if let Some(running) = recording {
+            // The keys are polled, so egui has no events to wake up for.
+            ui.ctx().request_repaint_after(Duration::from_millis(15));
+            if let Some(pressed) = ui.input(|input| input.focused).then(|| running.pressed(held_keys())).flatten() {
+                *recording = None;
+                match pressed {
+                    Pressed::Combo(combo) => self.settings.combo = combo,
+                    Pressed::Unusable(why) => *error = Some(why),
+                    Pressed::Escape => {}
+                }
+            }
+        }
         let mut left = MARGIN;
         for name in self.settings.combo.to_string().split('+') {
             let width = (32.0 + 10.0 * name.len() as f32).max(54.0);
-            if small_key(ui, "combo", left, 102.0, width, name, *recording).clicked() {
-                *recording = !*recording;
+            let key = small_key(ui, "combo", left, 102.0, width, name, recording.is_some());
+            if key.clicked() {
+                key.surrender_focus();
+                *recording = if recording.is_some() { None } else { Some(Recording { already_held: held_keys() }) };
                 *error = None;
             }
             left += width + 8.0;
         }
-        if *recording && let Some(pressed) = ui.input(|input| pressed_combo(&input.events, input.modifiers)) {
-            *recording = false;
-            match pressed {
-                Pressed::Combo(combo) => self.settings.combo = combo,
-                Pressed::Unusable(why) => *error = Some(why),
-                Pressed::Escape => {}
-            }
-        }
         let note = match error {
-            _ if *recording => texts.combo_recording.into(),
+            _ if recording.is_some() => texts.combo_recording.into(),
             Some(error) => texts.combo_error(error),
             None => texts.combo_change.into(),
         };
@@ -192,7 +212,7 @@ impl App {
         }
 
         if self.settings != before {
-            self.notice = config::save(&self.settings).err().map(|_| texts.save_failed);
+            self.notice = self.save().err().map(|_| texts.save_failed);
         }
         if bottom_button(ui, texts.done) {
             self.state = State::Idle;
@@ -201,13 +221,16 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        let now = Instant::now();
-        self.advance(now);
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(color(CASE))).show(ui, |ui| self.view(ui, now));
+    /// Runs even while the window is minimised, when egui draws nothing: the countdown and the watch over the lock must go on.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.advance(Instant::now());
         if matches!(self.state, State::Countdown { .. } | State::Locked(_)) {
-            ui.ctx().request_repaint_after(Duration::from_millis(100));
+            ctx.request_repaint_after(Duration::from_millis(100));
         }
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(color(CASE))).show(ui, |ui| self.view(ui, Instant::now()));
     }
 }
 
@@ -227,54 +250,46 @@ enum Pressed {
     Escape,
 }
 
-/// `None` until the last key of the combo is down.
-fn pressed_combo(events: &[egui::Event], held: egui::Modifiers) -> Option<Pressed> {
-    events.iter().find_map(|event| match event {
-        egui::Event::Key { key: Key::Escape, pressed: true, modifiers, .. } if modifiers.is_none() => Some(Pressed::Escape),
-        // egui reports these as keys of their own, but they only begin a combo.
-        egui::Event::Key { key: Key::ControlLeft | Key::ControlRight | Key::ShiftLeft | Key::ShiftRight | Key::AltLeft | Key::AltRight | Key::SuperLeft | Key::SuperRight, .. } => None,
-        egui::Event::Key { key, pressed: true, modifiers, .. } => Some(combo_from(*key, *modifiers)),
-        // egui turns these two shortcuts into events of their own.
-        egui::Event::Copy => Some(combo_from(Key::C, held)),
-        egui::Event::Cut => Some(combo_from(Key::X, held)),
-        _ => None,
-    })
-}
-
-fn combo_from(key: Key, modifiers: egui::Modifiers) -> Pressed {
-    let held = [(modifiers.ctrl, "Ctrl"), (modifiers.shift, "Shift"), (modifiers.alt, "Alt")];
-    let name = if key == Key::Escape { "Esc" } else { key.name() };
-    let names: Vec<&str> = held.into_iter().filter_map(|(held, name)| held.then_some(name)).chain([name]).collect();
-    names.join("+").parse().map_or_else(Pressed::Unusable, Pressed::Combo)
+impl Recording {
+    /// `None` until the last key of the combo is down.
+    fn pressed(&mut self, mut held: HashSet<u16>) -> Option<Pressed> {
+        self.already_held.retain(|key| held.contains(key));
+        held.retain(|key| !self.already_held.contains(key));
+        if held == HashSet::from([ESC]) {
+            return Some(Pressed::Escape);
+        }
+        Combo::from_held(&held).map(|combo| combo.map_or_else(Pressed::Unusable, Pressed::Combo))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys::{CTRL, SHIFT};
+
+    const ENTER: u16 = 0x0D;
 
     #[test]
-    fn pressed_keys_become_a_combo() {
-        let ctrl_alt = egui::Modifiers { ctrl: true, alt: true, ..Default::default() };
-        for (key, text) in [(Key::P, "Ctrl+Alt+P"), (Key::Num1, "Ctrl+Alt+1"), (Key::F5, "Ctrl+Alt+F5"), (Key::Escape, "Ctrl+Alt+Esc"), (Key::Space, "Ctrl+Alt+Space"), (Key::Enter, "Ctrl+Alt+Enter")]
-        {
-            assert_eq!(combo_from(key, ctrl_alt), Pressed::Combo(text.parse().unwrap()));
-        }
-        assert_eq!(combo_from(Key::P, egui::Modifiers::NONE), Pressed::Unusable(ComboError::NoModifier));
+    fn recording_ends_with_the_last_key_of_the_combo() {
+        let mut recording = Recording { already_held: HashSet::new() };
+        assert_eq!(recording.pressed([CTRL[0]].into()), None);
+        assert_eq!(recording.pressed([CTRL[0], SHIFT[0]].into()), None);
+        assert_eq!(recording.pressed([CTRL[0], SHIFT[0], 0x55].into()), Some(Pressed::Combo(Combo::default())));
+        assert_eq!(recording.pressed([0x55].into()), Some(Pressed::Unusable(ComboError::NoModifier)));
     }
 
     #[test]
-    fn a_combo_is_complete_only_with_its_last_key() {
-        let press = |key, modifiers| {
-            let event = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
-            pressed_combo(&[event], modifiers)
-        };
-        let ctrl = egui::Modifiers { ctrl: true, ..Default::default() };
-        let ctrl_shift = egui::Modifiers { ctrl: true, shift: true, ..Default::default() };
-        for (key, modifiers) in [(Key::ControlLeft, ctrl), (Key::ShiftRight, ctrl_shift), (Key::AltRight, ctrl), (Key::SuperLeft, ctrl)] {
-            assert_eq!(press(key, modifiers), None, "{key:?}");
-        }
-        assert_eq!(press(Key::U, ctrl_shift), Some(Pressed::Combo(Combo::default())));
-        assert_eq!(press(Key::Escape, egui::Modifiers::NONE), Some(Pressed::Escape));
-        assert_eq!(pressed_combo(&[egui::Event::Copy], ctrl), Some(Pressed::Combo("Ctrl+C".parse().unwrap())));
+    fn only_a_lone_esc_gives_up() {
+        let mut recording = Recording { already_held: HashSet::new() };
+        assert_eq!(recording.pressed([ESC].into()), Some(Pressed::Escape));
+        assert_eq!(recording.pressed([CTRL[0], ESC].into()), Some(Pressed::Combo("Ctrl+Esc".parse().unwrap())));
+    }
+
+    #[test]
+    fn the_key_that_started_the_recording_does_not_count_until_pressed_again() {
+        let mut recording = Recording { already_held: [ENTER].into() };
+        assert_eq!(recording.pressed([ENTER].into()), None);
+        assert_eq!(recording.pressed(HashSet::new()), None);
+        assert_eq!(recording.pressed([CTRL[0], ENTER].into()), Some(Pressed::Combo("Ctrl+Enter".parse().unwrap())));
     }
 }

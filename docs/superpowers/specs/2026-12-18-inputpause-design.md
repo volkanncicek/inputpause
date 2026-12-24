@@ -67,12 +67,12 @@ Input comes back on any of these, independently:
 
 On unlock, keys that are physically still held must not end up "stuck" in other apps: the hook keeps swallowing key-ups for keys whose key-downs it swallowed until they are released (or 5 seconds pass), then removes itself. Keys already down when the lock starts are the mirror case: their auto-repeats are swallowed, but their key-ups pass.
 
-While locked, `SetThreadExecutionState` keeps the display awake; it is cleared on unlock.
+While locked, `SetThreadExecutionState` keeps the display awake until the lock process ends.
 
 ## Structure
 
 - `src/main.rs`: argument parsing; without arguments it opens the main window, with `--lock` it runs the lock process. One exe, two roles.
-- `src/app/`: the egui main window and settings. Plain Rust.
+- `src/app.rs`: the main window and its settings; `src/widgets.rs`: the keys it is drawn with.
 - `src/session.rs`: the lock process's state machine (Locked, Releasing, Done) and the timer. Plain Rust, unit-tested, no Win32.
 - `src/lock_client.rs`: the main window's side of the lock: starts the lock process and acts as its watchdog.
 - `src/unlock.rs`: hold-to-unlock detection for the unlock button and the key combo, fed with abstract events and timestamps. Plain Rust, unit-tested.

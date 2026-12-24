@@ -8,7 +8,7 @@ use windows::Win32::Graphics::GdiPlus::{
     GdipFillPath, GdipSetClipRect, GdipSetSmoothingMode, GdiplusStartup, GdiplusStartupInput, GpGraphics, SmoothingModeAntiAlias,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification};
+use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Error, PCWSTR, Result, w};
@@ -100,8 +100,11 @@ impl Overlays {
 impl Drop for Overlays {
     fn drop(&mut self) {
         for window in &self.0 {
-            // SAFETY: the windows belong to this thread.
-            let _ = unsafe { DestroyWindow(*window) };
+            // SAFETY: the windows belong to this thread, and are still there to be unregistered.
+            unsafe {
+                let _ = WTSUnRegisterSessionNotification(*window);
+                let _ = DestroyWindow(*window);
+            }
         }
     }
 }
@@ -136,7 +139,7 @@ fn cover_monitors() -> Result<Overlays> {
             )?
         };
         overlays.0.push(window);
-        // SAFETY: the window was made above. Windows drops the registration together with the window.
+        // SAFETY: the window was made above. `Overlays::drop` ends the registration.
         if let Err(error) = unsafe { WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION) } {
             eprintln!("Win+L will not end the lock: {error}");
         }

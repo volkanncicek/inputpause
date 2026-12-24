@@ -3,6 +3,8 @@ mod hooks;
 pub mod lock;
 mod overlay;
 
+pub use hooks::held_keys;
+
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DwmSetWindowAttribute};
 use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;

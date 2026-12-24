@@ -52,7 +52,7 @@ pub struct Texts {
     pub language_label: &'static str,
     pub system_language: &'static str,
     pub lock_failed: &'static str,
-    pub lock_killed: &'static str,
+    pub lock_hung: &'static str,
     pub save_failed: &'static str,
     pub hold: &'static str,
     /// `{combo}` stands for the unlock combo.
@@ -62,6 +62,7 @@ pub struct Texts {
     pub combo_two_keys: &'static str,
     /// `{key}` stands for what the user typed.
     pub combo_unknown_key: &'static str,
+    pub combo_unsupported_key: &'static str,
     pub combo_win_l: &'static str,
 }
 
@@ -77,8 +78,8 @@ const ENGLISH: Texts = Texts {
     combo_recording: "Press the new keys together, or Esc to go back",
     language_label: "Language",
     system_language: "Automatic",
-    lock_failed: "The pause could not start.",
-    lock_killed: "The pause stopped responding and was ended.",
+    lock_failed: "The pause did not work, try again.",
+    lock_hung: "The pause stopped responding and was ended.",
     save_failed: "The settings could not be saved.",
     hold: "Hold to resume",
     unlock_hint: "or hold {combo} for 2 seconds",
@@ -86,6 +87,7 @@ const ENGLISH: Texts = Texts {
     combo_no_key: "Add a key besides Ctrl, Shift, Alt and Win.",
     combo_two_keys: "Use only one key besides Ctrl, Shift, Alt and Win.",
     combo_unknown_key: "Unknown key: {key}",
+    combo_unsupported_key: "Use a letter, a digit or F1 to F12.",
     combo_win_l: "Windows keeps Win+L for itself.",
 };
 
@@ -101,8 +103,8 @@ const TURKISH: Texts = Texts {
     combo_recording: "Yeni tuşlara birlikte bas, vazgeçmek için Esc",
     language_label: "Dil",
     system_language: "Otomatik",
-    lock_failed: "Duraklatma başlatılamadı.",
-    lock_killed: "Duraklatma yanıt vermedi, sonlandırıldı.",
+    lock_failed: "Duraklatma çalışmadı, tekrar dene.",
+    lock_hung: "Duraklatma yanıt vermedi, sonlandırıldı.",
     save_failed: "Ayarlar kaydedilemedi.",
     hold: "Açmak için basılı tut",
     unlock_hint: "ya da {combo} tuşlarını 2 saniye basılı tut",
@@ -110,6 +112,7 @@ const TURKISH: Texts = Texts {
     combo_no_key: "Ctrl, Shift, Alt ve Win dışında bir tuş ekle.",
     combo_two_keys: "Ctrl, Shift, Alt ve Win dışında tek bir tuş kullan.",
     combo_unknown_key: "Bilinmeyen tuş: {key}",
+    combo_unsupported_key: "Harf, rakam ya da F1-F12 kullan.",
     combo_win_l: "Win+L'yi Windows kendisi kullanıyor.",
 };
 
@@ -120,6 +123,7 @@ impl Texts {
             ComboError::NoKey => self.combo_no_key.into(),
             ComboError::TwoKeys => self.combo_two_keys.into(),
             ComboError::UnknownKey(key) => self.combo_unknown_key.replace("{key}", key),
+            ComboError::UnsupportedKey => self.combo_unsupported_key.into(),
             ComboError::WinL => self.combo_win_l.into(),
         }
     }

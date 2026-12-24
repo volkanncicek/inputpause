@@ -48,8 +48,8 @@ impl Hooks {
         let thread = thread::spawn(move || {
             let hooks = InstalledHooks::new();
             // Only now, so that no key-up falls between the snapshot and the hooks. Windows calls them from the message loop below, so they never run without a state.
-            let (buttons, keys) = held_keys().into_iter().partition(|key| MOUSE_BUTTONS.contains(&VIRTUAL_KEY(*key)));
-            *STATE.lock().unwrap() = Some(State { blocking: true, keys: KeyTracker::new(keys), buttons: KeyTracker::new(buttons), unlock_button_rects: Vec::new(), sink });
+            let held_buttons = MOUSE_BUTTONS.map(|button| button.0).into_iter().filter(|button| is_down(*button)).collect();
+            *STATE.lock().unwrap() = Some(State { blocking: true, keys: KeyTracker::new(held_keys()), buttons: KeyTracker::new(held_buttons), unlock_button_rects: Vec::new(), sink });
             // SAFETY: takes no pointers.
             let thread_id = unsafe { GetCurrentThreadId() };
             let _ = ready.send(hooks.as_ref().map(|_| thread_id).map_err(Clone::clone));
@@ -137,9 +137,15 @@ fn with_state<T>(action: impl FnOnce(&mut State) -> T) -> Option<T> {
     STATE.lock().unwrap().as_mut().map(action)
 }
 
-fn held_keys() -> HashSet<u16> {
+/// The keyboard keys that are down right now, by the codes the hook reports too.
+pub fn held_keys() -> HashSet<u16> {
+    let is_key = |code: &u16| !MOUSE_BUTTONS.contains(&VIRTUAL_KEY(*code)) && !SIDELESS_MODIFIERS.contains(&VIRTUAL_KEY(*code));
+    (0x01..=0xFE).filter(is_key).filter(|key| is_down(*key)).collect()
+}
+
+fn is_down(key: u16) -> bool {
     // SAFETY: takes no pointers. The top bit, which makes the value negative, means the key is down.
-    (0x01..=0xFE).filter(|key| !SIDELESS_MODIFIERS.contains(&VIRTUAL_KEY(*key)) && unsafe { GetAsyncKeyState((*key).into()) } < 0).collect()
+    unsafe { GetAsyncKeyState(key.into()) < 0 }
 }
 
 unsafe extern "system" fn on_keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
