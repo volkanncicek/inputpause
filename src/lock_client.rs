@@ -40,10 +40,6 @@ impl LockClient {
         Ok(Self { process, duration, locked_since: None })
     }
 
-    pub fn process_id(&self) -> u32 {
-        self.process.id()
-    }
-
     pub fn begin(&mut self, now: Instant) -> io::Result<()> {
         let pipe = self.process.stdin.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
         pipe.write_all(b"\n")?;

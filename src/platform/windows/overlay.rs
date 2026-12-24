@@ -10,6 +10,7 @@ use windows::Win32::Graphics::GdiPlus::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Error, PCWSTR, Result, w};
 
@@ -59,7 +60,11 @@ impl Overlays {
             };
             RegisterClassW(&class);
         }
-        cover_monitors()
+        let overlays = cover_monitors()?;
+        if !overlays.stay_in_front() {
+            eprintln!("the overlay is not in the foreground");
+        }
+        Ok(overlays)
     }
 
     /// Returns true when the monitors changed and the button moved with them.
@@ -72,6 +77,7 @@ impl Overlays {
             view.monitors_changed = false;
             changes
         });
+        self.stay_in_front();
         if monitors_changed {
             // The old windows go only after the new ones are up, so nothing is ever uncovered.
             *self = cover_monitors()?;
@@ -83,6 +89,20 @@ impl Overlays {
             }
         }
         Ok(false)
+    }
+
+    /// Windows hands touchpad gestures only to the process in the foreground, so another window there would let them through.
+    fn stay_in_front(&self) -> bool {
+        // SAFETY: the array outlives the call, and the window belongs to this thread.
+        unsafe {
+            if self.0.contains(&GetForegroundWindow()) {
+                return true;
+            }
+            // Windows lets a process take the foreground when it had the last input. This input does nothing, but it counts; PowerToys does the same.
+            let nothing = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+            SendInput(&[nothing], size_of::<INPUT>() as i32);
+            SetForegroundWindow(self.0[0]).as_bool()
+        }
     }
 
     /// The unlock button on every monitor, in screen coordinates.
@@ -143,11 +163,6 @@ fn cover_monitors() -> Result<Overlays> {
         if let Err(error) = unsafe { WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION) } {
             eprintln!("Win+L will not end the lock: {error}");
         }
-    }
-    // Windows hands touchpad gestures only to the foreground process.
-    // SAFETY: the window was made above.
-    if !unsafe { SetForegroundWindow(overlays.0[0]) }.as_bool() {
-        eprintln!("the overlay is not in the foreground");
     }
     Ok(overlays)
 }

@@ -10,7 +10,7 @@ use crate::combo::{Combo, ComboError};
 use crate::config::{self, Settings};
 use crate::i18n::{Language, Texts};
 use crate::lock_client::{LockClient, LockEnd};
-use crate::platform::windows::{allow_foreground, held_keys, tint_title_bar};
+use crate::platform::windows::{held_keys, tint_title_bar};
 use crate::theme::{CASE, SOFT};
 use crate::widgets::{HEIGHT, MARGIN, WIDTH, big_key, bottom_button, caption, color, line, set_fonts, small_key, step_button};
 
@@ -236,7 +236,6 @@ impl eframe::App for App {
 
 fn begin(starting: JoinHandle<io::Result<LockClient>>, now: Instant) -> io::Result<LockClient> {
     let mut lock = starting.join().map_err(|_| io::Error::other("the starting thread panicked"))??;
-    allow_foreground(lock.process_id());
     lock.begin(now)?;
     Ok(lock)
 }
