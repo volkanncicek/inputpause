@@ -14,10 +14,12 @@ use crate::i18n::{Language, Texts};
 use crate::lock_client::{LockClient, LockEnd};
 use crate::platform::windows::{held_keys, tint_title_bar};
 use crate::theme::{CASE, SOFT};
-use crate::widgets::{HEIGHT, MARGIN, WIDTH, big_key, bottom_button, caption, color, line, set_fonts, small_key, step_button};
+use crate::widgets::{HEIGHT, MARGIN, WIDTH, big_key, bottom_button, cancel_button, caption, color, line, set_fonts, small_caption, small_key, step_button};
 
 /// Time to take the hands off the keyboard, or to change one's mind.
 const COUNTDOWN: Duration = Duration::from_secs(3);
+/// How long the window says that the input is back.
+const RESUMED_SHOWN: Duration = Duration::from_secs(5);
 const ESC: u16 = 0x1B;
 
 pub fn run() -> eframe::Result {
@@ -70,11 +72,13 @@ struct App {
     scrolled: f32,
     state: State,
     notice: Option<&'static str>,
+    /// When the last pause ended, for as long as the window says so.
+    resumed: Option<Instant>,
 }
 
 impl App {
     fn new(settings: Settings) -> Self {
-        Self { saved_minutes: settings.duration_minutes, settings, scrolled: 0.0, state: State::Idle, notice: None }
+        Self { saved_minutes: settings.duration_minutes, settings, scrolled: 0.0, state: State::Idle, notice: None, resumed: None }
     }
 
     fn language(&self) -> Language {
@@ -113,6 +117,7 @@ impl App {
             State::Locked(mut lock) => match lock.poll(now) {
                 None => State::Locked(lock),
                 Some(end) => {
+                    self.resumed = (end == LockEnd::Finished).then_some(now);
                     self.notice = match end {
                         LockEnd::Finished => None,
                         LockEnd::Failed => Some(texts.lock_failed),
@@ -154,7 +159,12 @@ impl App {
         if big_key(ui, false, &minutes.to_string(), texts.minutes).clicked() {
             self.start_countdown(now);
         }
-        caption(ui, self.notice.unwrap_or(texts.pause_hint));
+        self.resumed = self.resumed.filter(|ended| now < *ended + RESUMED_SHOWN);
+        if self.resumed.is_some() {
+            ui.ctx().request_repaint_after(RESUMED_SHOWN);
+        }
+        let resumed = self.resumed.map(|_| texts.resumed);
+        caption(ui, self.notice.or(resumed).unwrap_or(texts.pause_hint));
         if bottom_button(ui, texts.settings) {
             self.notice = None;
             self.state = State::Settings { recording: None, error: None };
@@ -165,7 +175,8 @@ impl App {
         // Never 0: the lock process may need a moment longer than the countdown.
         big_key(ui, true, &left.as_millis().div_ceil(1000).max(1).to_string(), "");
         caption(ui, texts.hands_off);
-        if bottom_button(ui, texts.cancel) || ui.input(|input| input.key_pressed(Key::Escape)) {
+        small_caption(ui, texts.resume_hint);
+        if cancel_button(ui, texts.cancel) || ui.input(|input| input.key_pressed(Key::Escape)) {
             // Dropping the client, here or when its thread ends, closes its pipe, and the waiting process ends without having locked anything.
             self.state = State::Idle;
         }

@@ -5,7 +5,7 @@ use eframe::egui::{self, Align2, Color32, CursorIcon, FontFamily, FontId, Id, Po
 use crate::theme::{CASE, DIGITS_FONT, INK, Rgb, SOFT, TEXT_FONT, mix};
 
 pub const WIDTH: f32 = 390.0;
-pub const HEIGHT: f32 = 370.0;
+pub const HEIGHT: f32 = 384.0;
 pub const MARGIN: f32 = 28.0;
 
 /// The sizes that make a key look like one, for a key of a given height.
@@ -61,7 +61,7 @@ pub fn small_key(ui: &mut Ui, group: &str, left: f32, top: f32, width: f32, text
 }
 
 /// Printing on the case that can be clicked. It only brightens under the pointer: a frame would flash up each time the pointer crosses it on its way to the key.
-fn text_button(ui: &mut Ui, area: Rect, text: &str, size: f32, enabled: bool) -> bool {
+fn text_button(ui: &mut Ui, area: Rect, text: &str, size: f32, resting: Rgb, enabled: bool) -> bool {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let mut response = ui.interact(area, Id::unique(("text button", area.center().x as i32, area.center().y as i32)), sense);
     if enabled {
@@ -69,7 +69,7 @@ fn text_button(ui: &mut Ui, area: Rect, text: &str, size: f32, enabled: bool) ->
     }
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, text));
     let bright = ui.ctx().animate_bool_with_time(response.id, enabled && (response.hovered() || response.has_focus()), 0.12);
-    let shade = if enabled { mix(SOFT, [0xFF; 3], bright) } else { mix(CASE, SOFT, 0.35) };
+    let shade = if enabled { mix(resting, [0xFF; 3], bright) } else { mix(CASE, SOFT, 0.35) };
     ui.painter().text(area.center(), Align2::CENTER_CENTER, text, FontId::proportional(size), color(shade));
     if response.has_focus() {
         ui.painter().rect_stroke(area, 8, egui::Stroke::new(2.0, Color32::WHITE), egui::StrokeKind::Inside);
@@ -78,15 +78,24 @@ fn text_button(ui: &mut Ui, area: Rect, text: &str, size: f32, enabled: bool) ->
 }
 
 pub fn step_button(ui: &mut Ui, x: f32, sign: &str, enabled: bool) -> bool {
-    text_button(ui, Rect::from_center_size(pos2(x, 124.0), vec2(48.0, 72.0)), sign, 34.0, enabled)
+    text_button(ui, Rect::from_center_size(pos2(x, 124.0), vec2(48.0, 72.0)), sign, 34.0, SOFT, enabled)
 }
 
 pub fn bottom_button(ui: &mut Ui, text: &str) -> bool {
-    text_button(ui, Rect::from_center_size(pos2(WIDTH / 2.0, HEIGHT - 32.0), vec2(120.0, 36.0)), text, 16.0, true)
+    text_button(ui, Rect::from_center_size(pos2(WIDTH / 2.0, HEIGHT - 32.0), vec2(120.0, 36.0)), text, 16.0, SOFT, true)
+}
+
+/// In the place of `bottom_button`, but bright from the start: there are only seconds to find it.
+pub fn cancel_button(ui: &mut Ui, text: &str) -> bool {
+    text_button(ui, Rect::from_center_size(pos2(WIDTH / 2.0, HEIGHT - 32.0), vec2(120.0, 36.0)), text, 20.0, [0xFF; 3], true)
 }
 
 pub fn caption(ui: &Ui, text: &str) {
     ui.painter().text(pos2(WIDTH / 2.0, 284.0), Align2::CENTER_CENTER, text, FontId::proportional(18.0), Color32::WHITE);
+}
+
+pub fn small_caption(ui: &Ui, text: &str) {
+    ui.painter().text(pos2(WIDTH / 2.0, 308.0), Align2::CENTER_CENTER, text, FontId::proportional(15.0), color(SOFT));
 }
 
 pub fn line(ui: &Ui, y: f32, text: &str, size: f32, color: Color32) {
