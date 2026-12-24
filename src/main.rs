@@ -1,3 +1,5 @@
+//! One exe, two roles: the main window, and with `--lock` the process that blocks the input.
+
 #![windows_subsystem = "windows"]
 
 mod app;
@@ -11,6 +13,7 @@ mod platform;
 mod session;
 mod theme;
 mod unlock;
+mod widgets;
 
 use cli::Mode;
 

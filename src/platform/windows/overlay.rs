@@ -19,6 +19,7 @@ use crate::theme::{CASE, DIGITS_FONT, Rgb, TEXT_FONT, mix};
 
 const CLASS_NAME: PCWSTR = w!("InputPauseOverlay");
 
+#[derive(Default)]
 struct View {
     remaining: String,
     hold: &'static str,
@@ -29,7 +30,7 @@ struct View {
 
 thread_local! {
     /// What the overlays show. Windows calls the window procedure without any context of ours, always on the lock thread.
-    static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
+    static VIEW: RefCell<View> = RefCell::default();
 }
 
 /// One black window over each monitor, showing the time left and the unlock button.
@@ -38,7 +39,7 @@ pub struct Overlays(Vec<HWND>);
 impl Overlays {
     pub fn show(remaining: Duration, combo: Combo, language: Language) -> Result<Self> {
         let texts = language.texts();
-        VIEW.set(Some(View { remaining: clock(remaining), hold: texts.hold, hint: texts.unlock_hint.replace("{combo}", &combo.to_string()), hold_progress: 0.0, monitors_changed: false }));
+        VIEW.set(View { remaining: clock(remaining), hold: texts.hold, hint: texts.unlock_hint.replace("{combo}", &combo.to_string()), hold_progress: 0.0, monitors_changed: false });
         // SAFETY: the class name, the callback and the module all live as long as the program, and `token` as long as the call.
         unsafe {
             let mut token = 0;
@@ -58,13 +59,12 @@ impl Overlays {
             };
             RegisterClassW(&class);
         }
-        Ok(Self(cover_monitors()?))
+        cover_monitors()
     }
 
     /// Returns true when the monitors changed and the button moved with them.
     pub fn update(&mut self, remaining: Duration, hold_progress: f32) -> Result<bool> {
         let (time_changed, hold_changed, monitors_changed) = VIEW.with_borrow_mut(|view| {
-            let Some(view) = view else { return (false, false, false) };
             let remaining = clock(remaining);
             let changes = (view.remaining != remaining, view.hold_progress != hold_progress, view.monitors_changed);
             view.remaining = remaining;
@@ -74,12 +74,11 @@ impl Overlays {
         });
         if monitors_changed {
             // The old windows go only after the new ones are up, so nothing is ever uncovered.
-            let old = std::mem::replace(self, Self(cover_monitors()?));
-            drop(old);
+            *self = cover_monitors()?;
             return Ok(true);
         }
-        for window in &self.0 {
-            if time_changed || hold_changed {
+        if time_changed || hold_changed {
+            for window in &self.0 {
                 redraw(*window, Layout::of(*window).button());
             }
         }
@@ -107,7 +106,7 @@ impl Drop for Overlays {
     }
 }
 
-fn cover_monitors() -> Result<Vec<HWND>> {
+fn cover_monitors() -> Result<Overlays> {
     let mut monitors: Vec<RECT> = Vec::new();
     // SAFETY: `collect_monitor` gets the address of `monitors` back during this call only.
     let _ = unsafe { EnumDisplayMonitors(None, None, Some(collect_monitor), LPARAM(&raw mut monitors as isize)) };
@@ -138,14 +137,16 @@ fn cover_monitors() -> Result<Vec<HWND>> {
         };
         overlays.0.push(window);
         // SAFETY: the window was made above. Windows drops the registration together with the window.
-        unsafe { WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION)? };
+        if let Err(error) = unsafe { WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION) } {
+            eprintln!("Win+L will not end the lock: {error}");
+        }
     }
     // Windows hands touchpad gestures only to the foreground process.
     // SAFETY: the window was made above.
     if !unsafe { SetForegroundWindow(overlays.0[0]) }.as_bool() {
         eprintln!("the overlay is not in the foreground");
     }
-    Ok(std::mem::take(&mut overlays.0))
+    Ok(overlays)
 }
 
 unsafe extern "system" fn collect_monitor(_: HMONITOR, _: HDC, monitor: *mut RECT, monitors: LPARAM) -> BOOL {
@@ -159,11 +160,7 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM,
         WM_PAINT => paint(window),
         // Painting covers every pixel itself; erasing first would only flicker.
         WM_ERASEBKGND => return LRESULT(1),
-        WM_DISPLAYCHANGE | WM_DPICHANGED => VIEW.with_borrow_mut(|view| {
-            if let Some(view) = view {
-                view.monitors_changed = true;
-            }
-        }),
+        WM_DISPLAYCHANGE | WM_DPICHANGED => VIEW.with_borrow_mut(|view| view.monitors_changed = true),
         // Another program may close the window, as taskkill does. That has to end the whole lock, or input would stay blocked with nothing on the screen.
         // SAFETY: takes no pointers.
         WM_CLOSE => unsafe { PostQuitMessage(0) },
@@ -193,11 +190,7 @@ fn paint(window: HWND) {
         let canvas = CreateCompatibleDC(Some(screen));
         let bitmap = CreateCompatibleBitmap(screen, width, height);
         let previous = SelectObject(canvas, bitmap.into());
-        VIEW.with_borrow(|view| {
-            if let Some(view) = view {
-                draw(canvas, POINT { x: area.left, y: area.top }, &layout, view);
-            }
-        });
+        VIEW.with_borrow(|view| draw(canvas, POINT { x: area.left, y: area.top }, &layout, view));
         let _ = BitBlt(screen, area.left, area.top, width, height, Some(canvas), 0, 0, SRCCOPY);
         SelectObject(canvas, previous);
         let _ = DeleteObject(bitmap.into());

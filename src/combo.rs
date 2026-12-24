@@ -3,6 +3,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::i18n::Language;
+use crate::keys::{ALT, CTRL, SHIFT, WIN};
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Modifiers {
@@ -38,10 +39,10 @@ impl Default for Combo {
 }
 
 impl Combo {
-    /// True when the combo's keys are down and no other key is. Low-level hooks report the left and right modifier keys under their own codes, and either one counts.
+    /// True when the combo's keys are down and no other key is. Either side of a modifier counts.
     pub fn held_alone(&self, held: &HashSet<u16>) -> bool {
         let Modifiers { ctrl, shift, alt, win } = self.modifiers;
-        let modifiers = [(ctrl, [0xA2, 0xA3]), (shift, [0xA0, 0xA1]), (alt, [0xA4, 0xA5]), (win, [0x5B, 0x5C])];
+        let modifiers = [(ctrl, CTRL), (shift, SHIFT), (alt, ALT), (win, WIN)];
         let modifiers_match = modifiers.iter().all(|(wanted, codes)| *wanted == codes.iter().any(|code| held.contains(code)));
         let mut other_keys = held.iter().filter(|key| !modifiers.iter().any(|(_, codes)| codes.contains(key)));
         modifiers_match && other_keys.next() == Some(&self.key) && other_keys.next().is_none()

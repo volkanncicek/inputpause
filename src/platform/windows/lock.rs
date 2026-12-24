@@ -26,6 +26,7 @@ pub fn run(args: LockArgs) -> Result<()> {
     }
 
     let duration = Duration::from_secs(args.seconds);
+    // Well past the seconds a held key can delay the end, so it never cuts a working lock short.
     end_process_after(duration + Duration::from_secs(10));
     let mut session = Session::start(duration, Instant::now());
     let mut overlays = Some(Overlays::show(duration, args.combo, args.language)?);
@@ -43,8 +44,8 @@ pub fn run(args: LockArgs) -> Result<()> {
 
     let mut button = ButtonHold::default();
     let mut combo = ComboHold::new(args.combo);
-    let mut released = false;
 
+    // For trying out what ends a lock that hangs.
     if cfg!(debug_assertions) && std::env::var_os("INPUTPAUSE_DEBUG_HANG").is_some() {
         thread::sleep(Duration::MAX);
     }
@@ -69,11 +70,9 @@ pub fn run(args: LockArgs) -> Result<()> {
         }
         session.tick(now, hooks.all_swallowed_released());
 
-        if !released && !matches!(session.phase(), Phase::Locked { .. }) {
-            released = true;
+        if !matches!(session.phase(), Phase::Locked { .. }) && overlays.take().is_some() {
             hooks.release();
-            overlays = None;
-            gestures = None;
+            gestures.take();
         }
         if let Some(overlays) = &mut overlays
             && overlays.update(session.remaining(now), button.progress(now))?
@@ -88,7 +87,6 @@ pub fn run(args: LockArgs) -> Result<()> {
             break;
         }
     }
-    drop(gestures);
     Ok(())
 }
 

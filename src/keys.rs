@@ -1,5 +1,11 @@
 use std::collections::HashSet;
 
+/// The left and right key of each modifier, by the virtual-key codes low-level hooks report.
+pub const CTRL: [u16; 2] = [0xA2, 0xA3];
+pub const SHIFT: [u16; 2] = [0xA0, 0xA1];
+pub const ALT: [u16; 2] = [0xA4, 0xA5];
+pub const WIN: [u16; 2] = [0x5B, 0x5C];
+
 #[derive(Debug, PartialEq)]
 pub enum Verdict {
     Swallow,
@@ -26,9 +32,8 @@ impl KeyTracker {
     }
 
     pub fn ctrl_alt_del_held(&self) -> bool {
-        let any = |codes: [u16; 2]| codes.iter().any(|code| self.held.contains(code));
-        let (ctrl, alt, del_or_numpad_del) = ([0xA2, 0xA3], [0xA4, 0xA5], [0x2E, 0x6E]);
-        any(ctrl) && any(alt) && any(del_or_numpad_del)
+        let del_or_numpad_del = [0x2E, 0x6E];
+        [CTRL, ALT, del_or_numpad_del].iter().all(|pair| pair.iter().any(|key| self.held.contains(key)))
     }
 
     pub fn stop_swallowing(&mut self) {
@@ -72,7 +77,7 @@ mod tests {
     use super::*;
 
     const A: u16 = 0x41;
-    const CTRL: u16 = 0xA2;
+    const LEFT_CTRL: u16 = CTRL[0];
 
     fn tracker(already_held: &[u16]) -> KeyTracker {
         KeyTracker::new(already_held.iter().copied().collect())
@@ -87,17 +92,17 @@ mod tests {
 
     #[test]
     fn repeat_of_held_key_is_swallowed_but_its_up_passes() {
-        let mut keys = tracker(&[CTRL]);
-        assert_eq!(keys.down(CTRL), Verdict::Swallow);
-        assert_eq!(keys.up(CTRL), Verdict::Pass);
+        let mut keys = tracker(&[LEFT_CTRL]);
+        assert_eq!(keys.down(LEFT_CTRL), Verdict::Swallow);
+        assert_eq!(keys.up(LEFT_CTRL), Verdict::Pass);
     }
 
     #[test]
     fn held_key_pressed_again_is_an_ordinary_key() {
-        let mut keys = tracker(&[CTRL]);
-        keys.up(CTRL);
-        assert_eq!(keys.down(CTRL), Verdict::Swallow);
-        assert_eq!(keys.up(CTRL), Verdict::Swallow);
+        let mut keys = tracker(&[LEFT_CTRL]);
+        keys.up(LEFT_CTRL);
+        assert_eq!(keys.down(LEFT_CTRL), Verdict::Swallow);
+        assert_eq!(keys.up(LEFT_CTRL), Verdict::Swallow);
     }
 
     #[test]
@@ -123,29 +128,29 @@ mod tests {
 
     #[test]
     fn held_reflects_physical_state() {
-        let mut keys = tracker(&[CTRL]);
+        let mut keys = tracker(&[LEFT_CTRL]);
         keys.down(A);
-        assert_eq!(keys.held(), &HashSet::from([CTRL, A]));
-        keys.up(CTRL);
+        assert_eq!(keys.held(), &HashSet::from([LEFT_CTRL, A]));
+        keys.up(LEFT_CTRL);
         assert_eq!(keys.held(), &HashSet::from([A]));
     }
 
     #[test]
     fn ctrl_alt_del_needs_all_three() {
-        assert!(tracker(&[CTRL, 0xA4, 0x2E]).ctrl_alt_del_held());
+        assert!(tracker(&[LEFT_CTRL, 0xA4, 0x2E]).ctrl_alt_del_held());
         assert!(tracker(&[0xA3, 0xA5, 0x6E, A]).ctrl_alt_del_held());
-        assert!(!tracker(&[CTRL, 0xA4]).ctrl_alt_del_held());
-        assert!(!tracker(&[CTRL, 0xA3, 0x2E]).ctrl_alt_del_held());
+        assert!(!tracker(&[LEFT_CTRL, 0xA4]).ctrl_alt_del_held());
+        assert!(!tracker(&[LEFT_CTRL, 0xA3, 0x2E]).ctrl_alt_del_held());
     }
 
     #[test]
     fn forget_keys_clears_everything_but_keeps_swallowing() {
-        let mut keys = tracker(&[CTRL]);
+        let mut keys = tracker(&[LEFT_CTRL]);
         keys.down(A);
         keys.forget_keys();
         assert!(keys.held().is_empty());
         assert!(keys.all_swallowed_released());
-        assert_eq!(keys.down(CTRL), Verdict::Swallow);
-        assert_eq!(keys.up(CTRL), Verdict::Swallow);
+        assert_eq!(keys.down(LEFT_CTRL), Verdict::Swallow);
+        assert_eq!(keys.up(LEFT_CTRL), Verdict::Swallow);
     }
 }

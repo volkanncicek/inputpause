@@ -23,6 +23,12 @@ opt-level = "z"
 [dev-dependencies]
 tempfile = "3.27.0"
 
+[lints.rust]
+redundant_imports = "warn"
+redundant_lifetimes = "warn"
+trivial_numeric_casts = "warn"
+unused_lifetimes = "warn"
+
 [lints.clippy]
 undocumented_unsafe_blocks = "warn"
 

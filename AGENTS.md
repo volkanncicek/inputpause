@@ -10,6 +10,8 @@ Coding agent guide for **InputPause**, a portable Windows app that pauses keyboa
 
 `--lock <seconds>` runs the lock itself: it blacks out the screen and blocks input. Never start it, or a lock from the main window, without telling the user what will happen and getting their go.
 
+To try out a lock that hangs, set `INPUTPAUSE_DEBUG_HANG` in a debug build: the lock process then stops reacting right after it starts, and has to be ended by its own last resort.
+
 ## How it is put together
 
 One exe, two roles, chosen in `src/main.rs`: the eframe main window, and with `--lock` the lock process. The lock process must never start eframe: low-level hooks in an eframe process do not keep the Win key from opening Start (the design's spike findings have the measurement).
