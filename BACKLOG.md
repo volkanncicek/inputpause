@@ -1,5 +1,9 @@
 # Backlog
 
+## Now
+
+- [ ] **Find out why some letters did not type on the sign-in screen after a pause, before any release.** Seen once, on 2026-12-25, while really wiping the keyboard during a pause: the session got locked, and on the password screen `l`, `o` and a few other letters did not type for about a minute and a half, neither from the keyboard nor from the on-screen keyboard. Then it went away by itself. The app did not crash and printed no warning. Best guess, not proven: Win+L pressed by the cloth, with Windows then still counting Win as held, so letters that have a Win shortcut were taken as shortcuts. The app cannot repair anything on the password screen, because that is a separate desktop, so the fix has to act before the session locks. Next: a build that logs key events and session changes with times, then lock the session during a pause with different orders of pressing and releasing Win, L and O. If the guess holds, make sure Windows sees Win go up before or as the pause ends.
+
 ## Next
 
 - [ ] **Build InputPause v0.1.0 from the design.** The Rust rewrite described in `docs/superpowers/specs/2026-12-18-inputpause-design.md`. The plan is `docs/superpowers/plans/2026-12-23-inputpause-v0.1.0.md`. Next: its first unchecked task.
