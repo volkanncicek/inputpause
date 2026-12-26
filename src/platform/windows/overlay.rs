@@ -191,9 +191,13 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM,
     LRESULT(0)
 }
 
+/// Paints at once instead of waiting for a turn: while the button is held it changes on every message, so the first window would always be due again before the next one ever got painted.
 fn redraw(window: HWND, area: RECT) {
-    // SAFETY: `area` outlives the call.
-    let _ = unsafe { InvalidateRect(Some(window), Some(&area), false) };
+    // SAFETY: `area` outlives the calls. `VIEW` is not borrowed here, which painting needs.
+    unsafe {
+        let _ = InvalidateRect(Some(window), Some(&area), false);
+        let _ = UpdateWindow(window);
+    }
 }
 
 /// Draws into a bitmap first and copies it over in one step, so the button does not flicker while it fills.
