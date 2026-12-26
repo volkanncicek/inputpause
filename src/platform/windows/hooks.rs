@@ -11,7 +11,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY,
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::Result;
 
-use crate::keys::{KeyTracker, Verdict};
+use crate::keys::{Key, KeyTracker, Verdict};
 use crate::unlock::PointerEvent;
 
 const MOUSE_BUTTONS: [VIRTUAL_KEY; 5] = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2];
@@ -81,7 +81,7 @@ impl Hooks {
 
     /// Virtual-key codes, mouse buttons included, that were pressed during the lock and have not come up yet.
     pub fn unreleased(&self) -> Vec<u16> {
-        with_state(|state| state.keys.swallowed().union(state.buttons.swallowed()).copied().collect()).unwrap_or_default()
+        with_state(|state| [state.keys.unreleased(), state.buttons.unreleased()].concat()).unwrap_or_default()
     }
 }
 
@@ -148,14 +148,38 @@ fn is_down(key: u16) -> bool {
     unsafe { GetAsyncKeyState(key.into()) < 0 }
 }
 
+/// `None` for the Shift that Windows lets go and presses again around a numpad key: the real one stays down all the while.
+fn physical_key(event: &KBDLLHOOKSTRUCT) -> Option<Key> {
+    const FAKE_SHIFTS: [u32; 2] = [0x22A, 0x236];
+    if FAKE_SHIFTS.contains(&event.scanCode) {
+        return None;
+    }
+    let code = event.vkCode as u16;
+    let place = match (event.scanCode as u16) & 0xFF {
+        // Input made by programs may come without a scan code.
+        0 => 0x8000 | code,
+        // The same scan code with this flag is another key, as numpad 6 and Right are.
+        scan if event.flags.contains(LLKHF_EXTENDED) => 0x100 | scan,
+        scan => scan,
+    };
+    Some(Key { place, code })
+}
+
+fn button(code: u16) -> Key {
+    Key { place: code, code }
+}
+
 unsafe extern "system" fn on_keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         // SAFETY: for a non-negative code Windows passes a pointer to this struct, valid during the call.
         let event = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-        let key = event.vkCode as u16;
         let verdict = with_state(|state| {
-            let verdict = if event.flags.contains(LLKHF_UP) { state.keys.up(key) } else { state.keys.down(key) };
-            let _ = state.sink.send(InputEvent::Keys { held: state.keys.held().clone() });
+            let verdict = match physical_key(event) {
+                Some(key) if event.flags.contains(LLKHF_UP) => state.keys.up(key),
+                Some(key) => state.keys.down(key),
+                None => state.keys.untracked(),
+            };
+            let _ = state.sink.send(InputEvent::Keys { held: state.keys.held() });
             if state.keys.ctrl_alt_del_held() {
                 let _ = state.sink.send(InputEvent::CtrlAltDel);
             }
@@ -203,18 +227,18 @@ impl State {
                 // Windows marks the clicks it makes out of touch and pen input with this signature.
                 let synthesized = event.dwExtraInfo & 0xFFFF_FF00 == 0xFF51_5700;
                 let _ = self.sink.send(InputEvent::Pointer(PointerEvent::Down { inside: self.on_unlock_button(event.pt), synthesized }));
-                self.buttons.down(VK_LBUTTON.0)
+                self.buttons.down(button(VK_LBUTTON.0))
             }
             WM_LBUTTONUP => {
                 let _ = self.sink.send(InputEvent::Pointer(PointerEvent::Up));
-                self.buttons.up(VK_LBUTTON.0)
+                self.buttons.up(button(VK_LBUTTON.0))
             }
-            WM_RBUTTONDOWN => self.buttons.down(VK_RBUTTON.0),
-            WM_RBUTTONUP => self.buttons.up(VK_RBUTTON.0),
-            WM_MBUTTONDOWN => self.buttons.down(VK_MBUTTON.0),
-            WM_MBUTTONUP => self.buttons.up(VK_MBUTTON.0),
-            WM_XBUTTONDOWN => self.buttons.down(x_button),
-            WM_XBUTTONUP => self.buttons.up(x_button),
+            WM_RBUTTONDOWN => self.buttons.down(button(VK_RBUTTON.0)),
+            WM_RBUTTONUP => self.buttons.up(button(VK_RBUTTON.0)),
+            WM_MBUTTONDOWN => self.buttons.down(button(VK_MBUTTON.0)),
+            WM_MBUTTONUP => self.buttons.up(button(VK_MBUTTON.0)),
+            WM_XBUTTONDOWN => self.buttons.down(button(x_button)),
+            WM_XBUTTONUP => self.buttons.up(button(x_button)),
             _ if self.blocking => Verdict::Swallow,
             _ => Verdict::Pass,
         }
