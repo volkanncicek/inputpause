@@ -4,7 +4,6 @@
 
 - [ ] **Use the app for real for a while before the release.** On 2026-12-25, after really wiping the keyboard, `l`, `o` and other letters did not type on the password screen for about a minute and a half. Known since: the password screen drops most letters while Win is held, and after Win+L during a pause Windows was left counting the L as down, because the lock swallowed its key-up; that is fixed. Not known: whether that was the cause that day, or the cloth or moisture held Win down. No program can see or test the password screen. Next: keep wiping with it. If it happens again, check first that nothing rests on Win, then press both Win keys once, and note whether that helped.
 
-
 ## Next
 
 - [ ] **Build InputPause v0.1.0 from the design.** The Rust rewrite described in `docs/superpowers/specs/2026-12-18-inputpause-design.md`. The plan is `docs/superpowers/plans/2026-12-23-inputpause-v0.1.0.md`. Next: its first unchecked task.
