@@ -185,7 +185,9 @@ unsafe extern "system" fn on_keyboard(code: i32, wparam: WPARAM, lparam: LPARAM)
             }
             verdict
         });
-        if verdict == Some(Verdict::Swallow) {
+        // Windows acts on Win+L before asking the hook, and then counts the L as down although its key-down was swallowed. Swallowing the key-up as well would leave it down for good.
+        let windows_waits_for_it = event.flags.contains(LLKHF_UP) && is_down(event.vkCode as u16);
+        if verdict == Some(Verdict::Swallow) && !windows_waits_for_it {
             return LRESULT(1);
         }
     }

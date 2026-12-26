@@ -2,7 +2,7 @@
 
 ## Now
 
-- [ ] **Find out why some letters did not type on the sign-in screen after a pause, before any release.** Seen once, on 2026-12-25, while really wiping the keyboard during a pause: the session got locked, and on the password screen `l`, `o` and a few other letters did not type for about a minute and a half, neither from the keyboard nor from the on-screen keyboard. Then it went away by itself. The app did not crash and printed no warning. Best guess, not proven: Win+L pressed by the cloth, with Windows then still counting Win as held, so letters that have a Win shortcut were taken as shortcuts. The app cannot repair anything on the password screen, because that is a separate desktop, so the fix has to act before the session locks. Next: a build that logs key events and session changes with times, then lock the session during a pause with different orders of pressing and releasing Win, L and O. If the guess holds, make sure Windows sees Win go up before or as the pause ends.
+- [ ] **Use the app for real for a while before the release.** On 2026-12-25, after really wiping the keyboard, `l`, `o` and other letters did not type on the password screen for about a minute and a half. Known since: the password screen drops most letters while Win is held, and after Win+L during a pause Windows was left counting the L as down, because the lock swallowed its key-up; that is fixed. Not known: whether that was the cause that day, or the cloth or moisture held Win down. No program can see or test the password screen. Next: keep wiping with it. If it happens again, check first that nothing rests on Win, then press both Win keys once, and note whether that helped.
 
 
 ## Next
